@@ -1,0 +1,451 @@
+-- Copyright 2026 The percent-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Constants
+pub mod Escapes
+pub mod Examples
+pub mod Lanes
+pub mod Pieces
+pub mod Reading
+pub mod Runs
+pub mod Sets
+pub mod Values
+
+from Prim.Native.Nat use bit_or, ◌-◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.percent_encoding.crate.needs use
+    ascii_set-impl-AsciiSet-add-returns-goal, ascii_set-impl-AsciiSet-complement-loop-i-init-goal,
+    ascii_set-impl-AsciiSet-complement-loop-i-preserved-goal, ascii_set-impl-AsciiSet-complement-returns-goal,
+    ascii_set-impl-AsciiSet-contains-returns-goal, ascii_set-impl-AsciiSet-remove-returns-goal,
+    ascii_set-impl-AsciiSet-union-loop-i-init-goal, ascii_set-impl-AsciiSet-union-loop-i-preserved-goal,
+    ascii_set-impl-AsciiSet-union-returns-goal, decode-after_percent-returns-goal,
+    decode-after_percent-returns-then-len-lt2-goal, decode-after_percent-returns-then-low-gt15-goal,
+    decode-if_any-pieces-init-goal, decode-if_any-pieces-preserved-goal, decode-if_any-returns-goal,
+    decode-if_any-returns-then-i-len-goal, decode-if_any-search-preserved-goal, decode-value-returns-goal,
+    encode-next_piece-from_utf8_unchecked-requires-goal, encode-next_piece-returns-goal,
+    encode-percent_encode_byte-from_utf8_unchecked-requires-goal, encode-percent_encode_byte-returns-goal,
+    encode-to_string-from_utf8_unchecked-requires-goal, encode-to_string-pieces-preserved-goal,
+    encode-to_string-returns-goal, impl-From-PercentDecode-a-for-CowSlice-a-u8-from-returns-goal,
+    impl-From-PercentEncode-a-for-CowStr-a-from-returns-then-is_empty-goal,
+    impl-PercentDecode-a-decode_utf8-returns-goal, impl-fmt-Display-for-PercentEncode-fmt-pieces-init-goal,
+    impl-fmt-Display-for-PercentEncode-fmt-pieces-preserved-goal,
+    impl-fmt-Display-for-PercentEncode-fmt-returns-goal, scan-impl-Stop-for-Encoded-marks-returns-goal,
+    scan-impl-Stop-for-Percent-marks-returns-goal, scan-run-bytes-preserved-goal, scan-run-groups-preserved-goal,
+    scan-run-returns-clause-ends-goal, scan-run-returns-in-Some-clause-ends-goal,
+    scan-run-returns-then-is_stop-clause-ends-goal
+from Rattle.percent_encoding.crate.proofs.Lanes use against, encoded
+from Rattle.percent_encoding.crate.proofs.Pieces use
+    Encoded, all-added, all-shown, all-utf8, escape-added, escape-utf8, last-piece, next-none, next-some,
+    none-decoded, piece-shown, run-added, run-encoded, run-piece, run-utf8, some-decoded, text-cow
+from Rattle.percent_encoding.crate.proofs.Reading use
+    Decoded, Searched, all-decoded, digits-after, escape-decoded, none-found, nothing-after, one-found,
+    others-after, percent-decoded, percent-here, percent-searched, run-decoded, run-searched, stop-fits
+from Rattle.percent_encoding.crate.proofs.Runs use
+    all-pass, appended, byte-ends, byte-passes, group-ends, group-passes
+from Rattle.percent_encoding.crate.proofs.Sets use
+    added, has, inverted, is_complement, is_union, one_more, removed, row_is, small_rows, still_old, unchanged,
+    united
+from native.List use drop, length, take
+use Rattle.percent_encoding.crate.proofs.Escapes as escapes
+use Rattle.percent_encoding.crate.proofs.Values as values
+from native.Bool use eqb
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Text.Utf8Error use IsError
+from Rattle.percent_encoding.specs use decode, encode, escape, has_escape, piece_length
+from Rattle.percent_encoding.specs.Lemmas use are-bytes
+from Rattle.std.specs.Lemmas.Fmt use nothing_yet, then_written
+from RattleGenerated.Prelude use None, Some
+from std.Bool use cond, false, not, true
+from std.List use zip_with, [], ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+-- ---- Sets
+
+pub ascii_set-impl-AsciiSet-contains-returns {𝓁} : ascii_set-impl-AsciiSet-contains-returns-goal {𝓁}
+ascii_set-impl-AsciiSet-contains-returns known =
+    has known.args.self.now.rows known.args.byte known.element-self-rows.value known.ranges.self-rows-length
+      known.element-self-rows.is
+
+pub ascii_set-impl-AsciiSet-add-returns {𝓁} : ascii_set-impl-AsciiSet-add-returns-goal {𝓁}
+ascii_set-impl-AsciiSet-add-returns known =
+    added known.args.self.now.rows known.args.byte known.element-rows.value known.ranges.self-rows-length
+      known.requires known.element-rows.is
+
+pub ascii_set-impl-AsciiSet-remove-returns {𝓁} : ascii_set-impl-AsciiSet-remove-returns-goal {𝓁}
+ascii_set-impl-AsciiSet-remove-returns known =
+    removed known.args.self.now.rows known.args.byte known.element-rows.value known.ranges.self-rows-length
+      known.requires known.element-rows.is
+
+pub ascii_set-impl-AsciiSet-union-loop-i-init {𝓁} : ascii_set-impl-AsciiSet-union-loop-i-init-goal {𝓁}
+ascii_set-impl-AsciiSet-union-loop-i-init known =
+    unchanged (united known.args.self.now.rows known.args.other.rows) known.args.self.now.rows
+
+pub ascii_set-impl-AsciiSet-union-loop-i-preserved {𝓁} : ascii_set-impl-AsciiSet-union-loop-i-preserved-goal {𝓁}
+ascii_set-impl-AsciiSet-union-loop-i-preserved known =
+    let one = known.args.self.now.rows in
+    let other = known.args.other.rows in
+    let i = known.loop-i.i in
+    one_more (united one other) one known.loop-i.rows i known.i.result _ known.i.is known.ranges-loop-i.rows-length
+      known.loop-i-test.is known.loop-i.invariant
+      (λ j.
+        bit_or
+          ((row_is known.loop-i.rows i known.element-rows.value
+                (omega (known.loop-i-test.is, known.ranges-loop-i.rows-length)) known.element-rows.is
+              ∙ still_old (united one other) one known.loop-i.rows i known.loop-i.invariant known.loop-i-test.is)
+            j)
+          (row_is other i known.element-other-rows.value (omega (known.loop-i-test.is, known.ranges.other-rows-length))
+            known.element-other-rows.is j))
+
+pub ascii_set-impl-AsciiSet-union-returns {𝓁} : ascii_set-impl-AsciiSet-union-returns-goal {𝓁}
+ascii_set-impl-AsciiSet-union-returns known =
+    is_union known.args.self.now.rows known.args.other.rows known.loop-i.rows known.loop-i.i known.loop-i.invariant
+      known.loop-i-test.is
+
+pub ascii_set-impl-AsciiSet-complement-loop-i-init {𝓁} : ascii_set-impl-AsciiSet-complement-loop-i-init-goal {𝓁}
+ascii_set-impl-AsciiSet-complement-loop-i-init known =
+    unchanged (inverted known.args.self.now.rows) known.args.self.now.rows
+
+pub ascii_set-impl-AsciiSet-complement-loop-i-preserved {𝓁}
+    : ascii_set-impl-AsciiSet-complement-loop-i-preserved-goal {𝓁}
+ascii_set-impl-AsciiSet-complement-loop-i-preserved known =
+    let old = known.args.self.now.rows in
+    let i = known.loop-i.i in
+    one_more (inverted old) old known.loop-i.rows i known.i.result _ known.i.is known.ranges-loop-i.rows-length
+      known.loop-i-test.is known.loop-i.invariant
+      (ap (λ it. 2 ^ 8 - 1 - it)
+        (row_is known.loop-i.rows i known.element-rows.value
+            (omega (known.loop-i-test.is, known.ranges-loop-i.rows-length)) known.element-rows.is
+          ∙ still_old (inverted old) old known.loop-i.rows i known.loop-i.invariant known.loop-i-test.is))
+
+pub ascii_set-impl-AsciiSet-complement-returns {𝓁} : ascii_set-impl-AsciiSet-complement-returns-goal {𝓁}
+ascii_set-impl-AsciiSet-complement-returns known =
+    is_complement known.args.self.now.rows known.loop-i.rows known.loop-i.i
+      (small_rows known.args.self.now.rows known.ranges.self-rows-items known.ranges.self-rows-length)
+      known.loop-i.invariant known.loop-i-test.is
+
+-- ---- Runs
+
+pub scan-impl-Stop-for-Encoded-marks-returns {𝓁} : scan-impl-Stop-for-Encoded-marks-returns-goal {𝓁}
+scan-impl-Stop-for-Encoded-marks-returns known =
+    encoded known.args.self.set.now.rows known.args.group known.from_array.result known.splat.result known.bitand.result
+      known.swizzle_dyn-row.result known.from_array-2.result known.splat-2.result known.shr.result
+      known.swizzle_dyn-bit.result known.bitand-2.result known.splat-3.result known.splat-4.result _ _ _
+      known.ranges.group-length known.from_array.ensures.value known.splat.ensures.value known.bitand.ensures.value
+      known.swizzle_dyn-row.ensures.value known.from_array-2.ensures.value known.splat-2.ensures.value
+      known.shr.ensures.value known.swizzle_dyn-bit.ensures.value known.bitand-2.ensures.value
+      known.splat-3.ensures.value known.simd_ne.ensures.value known.splat-4.ensures.value known.simd_ge.ensures.value
+      known.bitor.ensures.value
+
+pub scan-impl-Stop-for-Percent-marks-returns {𝓁} : scan-impl-Stop-for-Percent-marks-returns-goal {𝓁}
+scan-impl-Stop-for-Percent-marks-returns known =
+    known.simd_eq.ensures.value
+    ∙ ap (zip_with eqb known.args.group) known.splat.ensures.value
+    ∙ against eqb known.args.group 16 37 known.ranges.group-length
+
+pub scan-run-returns-then-is_stop-clause-ends {𝓁} : scan-run-returns-then-is_stop-clause-ends-goal {𝓁}
+scan-run-returns-then-is_stop-clause-ends generics known =
+    let from = known.args.from in
+    byte-ends (generics.S-Stop.stops known.args.stop) known.args.bytes.now from from known.element-bytes.value
+      (omega, known.requires, refl) known.element-bytes.is
+      (sym known.if-is_stop.is ∙ known.is_stop.ensures.value)
+
+pub scan-run-returns-in-Some-clause-ends {𝓁} : scan-run-returns-in-Some-clause-ends-goal {𝓁}
+scan-run-returns-in-Some-clause-ends generics known =
+    group-ends (generics.S-Stop.stops known.args.stop) known.args.bytes.now known.args.from known.groups.i
+      known.from_slice.result known.split_at.result.1.now _ known.first_set.result known.from_slice.ensures.value
+      known.split_at.ensures.rest known.marks.ensures.value known.first_set.ensures.first known.groups.invariant
+      known.in-Some.field-0 known.in-Some.is
+
+pub scan-run-groups-preserved {𝓁} : scan-run-groups-preserved-goal {𝓁}
+scan-run-groups-preserved generics known =
+    group-passes (generics.S-Stop.stops known.args.stop) known.args.bytes.now known.args.from known.groups.i
+      known.from_slice.result known.split_at.result.1.now _ known.first_set.result known.from_slice.ensures.value
+      known.split_at.ensures.rest known.marks.ensures.value known.first_set.ensures.first known.groups.invariant
+      known.i.result known.in-None.is known.i.is (omega (known.groups-test.is, known.len.ensures.value))
+
+pub scan-run-bytes-preserved {𝓁} : scan-run-bytes-preserved-goal {𝓁}
+scan-run-bytes-preserved generics known =
+    byte-passes (generics.S-Stop.stops known.args.stop) known.args.bytes.now known.args.from known.bytes.i
+      known.i.result known.element-bytes.value known.bytes.invariant known.element-bytes.is
+      (sym known.if-not-is_stop.is ∙ known.is_stop-then-i-len.ensures.value) known.i.is
+
+pub scan-run-returns-clause-ends {𝓁} : scan-run-returns-clause-ends-goal {𝓁}
+scan-run-returns-clause-ends generics known =
+    let stops = generics.S-Stop.stops known.args.stop in
+    elim known.not-then-i-len.branch [
+      | inl way ↦
+        all-pass stops known.args.bytes.now known.args.from known.bytes.i known.bytes.invariant
+          (omega (way.if-i-len.is, known.len-2.ensures.value))
+      | inr way ↦
+        byte-ends stops known.args.bytes.now known.args.from known.bytes.i way.element-bytes.value
+          known.bytes.invariant way.element-bytes.is (sym way.if-not-is_stop.is ∙ way.is_stop-then-i-len.ensures.value)
+    ]
+
+-- ---- Decoding
+
+pub decode-value-returns {𝓁} : decode-value-returns-goal {𝓁}
+decode-value-returns known = values.entry_is {𝓁} known.args.c known.element-value.value known.element-value.is
+
+pub decode-after_percent-returns-then-len-lt2 {𝓁} : decode-after_percent-returns-then-len-lt2-goal {𝓁}
+decode-after_percent-returns-then-len-lt2 known =
+    nothing-after known.args.text.now _ known.args.i known.requires
+      (omega (known.if-len-lt2.is, known.len.ensures.value)) refl
+
+pub decode-after_percent-returns-then-low-gt15 {𝓁} : decode-after_percent-returns-then-low-gt15-goal {𝓁}
+decode-after_percent-returns-then-low-gt15 known =
+    others-after known.args.text.now known.args.i known.element-text.value known.element-text-2.value
+      known.value.result known.value-2.result known.element-text.is known.element-text-2.is known.value.ensures.value
+      known.value-2.ensures.value
+      (elim known.after-if-high-gt15-2.branch [
+        | inl way ↦ inl way.if-high-gt15.is
+        | inr way ↦ inr way.if-low-gt15.is
+      ])
+
+pub decode-after_percent-returns {𝓁} : decode-after_percent-returns-goal {𝓁}
+decode-after_percent-returns known =
+    digits-after known.args.text.now known.args.i known.element-text.value known.element-text-2.value
+      known.value.result known.value-2.result known.element-text.is known.element-text-2.is known.value.ensures.value
+      known.value-2.ensures.value known.if-high-gt15.is known.if-low-gt15.is
+
+pub decode-if_any-returns-then-i-len {𝓁} : decode-if_any-returns-then-i-len-goal {𝓁}
+decode-if_any-returns-then-i-len known =
+    let text = known.args.text.now in
+    let none_found : has_escape text ≡ false =
+      none-found text known.run-i.result (omega (known.if-i-len.is, known.len.ensures.value))
+        (run-searched text known.search.i known.run-i.result known.run-i.ensures.ends known.search.invariant) in
+    sym (ap (λ b. cond b (Some (decode text)) None) none_found)
+
+pub decode-if_any-search-preserved {𝓁} : decode-if_any-search-preserved-goal {𝓁}
+decode-if_any-search-preserved known =
+    let text = known.args.text.now in
+    let stop = known.run-i.result in
+    let fits = stop-fits text known.search.i stop known.run-i.ensures.ends known.search.invariant.1.0 in
+    let below : stop < length text = omega (fits, known.if-i-len.is, known.len.ensures.value) in
+    percent-searched text stop
+      (percent-here text known.search.i stop known.run-i.ensures.ends known.search.invariant.1.0 below)
+      known.after_percent.result known.after_percent.ensures.value known.i.result known.in-None.is known.i.is below
+      (run-searched text known.search.i stop known.run-i.ensures.ends known.search.invariant)
+
+pub decode-if_any-pieces-init {𝓁} : decode-if_any-pieces-init-goal {𝓁}
+decode-if_any-pieces-init known =
+    let text = known.args.text.now in
+    let so_far : Searched text known.run-i.result =
+      run-searched text known.search.i known.run-i.result known.run-i.ensures.ends known.search.invariant in
+    let copied : known.borrow-extend_from_slice.new ≡ take known.run-i.result text =
+      appended known.extend_from_slice.ensures.value
+      ∙ (λ j. known.with_capacity-bytes.ensures.value j ++ known.index.ensures.value j) in
+    subst (λ it. Decoded text it known.run-i.result) (sym copied) so_far.1
+
+pub decode-if_any-pieces-preserved {𝓁} : decode-if_any-pieces-preserved-goal {𝓁}
+decode-if_any-pieces-preserved known =
+    let text = known.args.text.now in
+    let i = known.pieces.i in
+    let stop = known.run-stop.result in
+    let run_is = known.run-stop.ensures.ends in
+    let copied : Decoded text known.borrow-extend_from_slice-2.new stop =
+      subst (λ it. Decoded text it stop) (sym (appended known.extend_from_slice-2.ensures.value))
+        (run-decoded text i stop run_is known.pieces.bytes known.index-2.result.now known.index-2.ensures.value
+          known.pieces.invariant) in
+    elim known.if-i-len-2.branch [
+      | inl way ↦
+        let below : stop < length text = omega (way.if-i-len-2.is, known.len-4.ensures.value) in
+        let here = percent-here text i stop run_is known.pieces.invariant.0 below in
+        let after_is = way.after_percent-then-i-len.ensures.value in
+        elim way.match-after_percent-then-i-len.branch [
+          | inl found ↦
+            subst (λ it. Decoded text it known.if-i-len-2.i)
+              (sym (way.bytes-is ∙ found.bytes-is ∙ found.push.ensures.value))
+              (escape-decoded text stop here way.after_percent-then-i-len.result after_is
+                known.borrow-extend_from_slice-2.new found.in-Some-after_percent.field-0 known.if-i-len-2.i
+                found.in-Some-after_percent.is (way.i-is ∙ found.i-is ∙ found.i.is) copied)
+          | inr missed ↦
+            subst (λ it. Decoded text it known.if-i-len-2.i)
+              (sym (way.bytes-is ∙ missed.bytes-is ∙ missed.push-in-None.ensures.value))
+              (percent-decoded text stop here way.after_percent-then-i-len.result after_is
+                known.borrow-extend_from_slice-2.new known.if-i-len-2.i missed.in-None-after_percent.is
+                (way.i-is ∙ missed.i-is ∙ missed.i.is) below copied)
+        ]
+      | inr way ↦ rw (way.bytes-is, way.i-is) copied
+    ]
+
+pub decode-if_any-returns {𝓁} : decode-if_any-returns-goal {𝓁}
+decode-if_any-returns known =
+    let text = known.args.text.now in
+    let stop = known.run-i.result in
+    let below : stop < length text = omega (known.run-i.ensures.fits, known.if-i-len.is, known.len.ensures.value) in
+    let found : has_escape text ≡ true =
+      one-found text stop
+        (percent-here text known.search.i stop known.run-i.ensures.ends known.search.invariant.1.0 below)
+        known.after_percent.result known.after_percent.ensures.value known.in-Some.field-0 known.in-Some.is
+        (run-searched text known.search.i stop known.run-i.ensures.ends known.search.invariant) in
+    sym
+      (ap (λ b. cond b (Some (decode text)) None) found
+        ∙ ap Some
+            (all-decoded text known.pieces.bytes known.pieces.i
+              (omega (known.pieces-test.is, known.len-3.ensures.value)) known.pieces.invariant))
+
+-- ---- Encoding
+
+pub encode-percent_encode_byte-from_utf8_unchecked-requires {𝓁}
+    : encode-percent_encode_byte-from_utf8_unchecked-requires-goal {𝓁}
+encode-percent_encode_byte-from_utf8_unchecked-requires known =
+    let byte = known.args.byte in
+    let is : known.index.result.now ≡ escape byte =
+      escapes.entry_is {𝓁} byte known.from.result known.index.result.now known.ranges.byte known.from.is
+        known.index.ensures.value in
+    escape-utf8 byte known.index.result.now known.ranges.byte is
+
+pub encode-percent_encode_byte-returns {𝓁} : encode-percent_encode_byte-returns-goal {𝓁}
+encode-percent_encode_byte-returns known =
+    known.from_utf8_unchecked.ensures.value
+    ∙ escapes.entry_is {𝓁} known.args.byte known.from.result known.index.result.now known.ranges.byte
+        known.from.is known.index.ensures.value
+
+pub encode-next_piece-from_utf8_unchecked-requires {𝓁} : encode-next_piece-from_utf8_unchecked-requires-goal {𝓁}
+encode-next_piece-from_utf8_unchecked-requires known =
+    run-utf8 known.args.set.now.rows known.args.bytes.now known.split_at-piece.result.0.now known.run-n.result
+      known.run-n.ensures.ends known.split_at-piece.ensures.front
+      (are-bytes known.split_at-piece.result.0.now known.split_at-piece.range-field-0-items)
+
+pub encode-next_piece-returns {𝓁} : encode-next_piece-returns-goal {𝓁}
+encode-next_piece-returns known =
+    let rows = known.args.set.now.rows in
+    let bytes = known.args.bytes.now in
+    let n = known.run-n.result in
+    let is_length : n ≡ piece_length rows bytes =
+      sym (run-piece rows bytes n known.run-n.ensures.ends known.if-n-eq0.is) in
+      (λ none. known.if-n-eq0.is (omega (known.run-n.ensures.fits, ap length none)),
+      known.from_utf8_unchecked.ensures.value
+      ∙ known.split_at-piece.ensures.front
+      ∙ sym (run-encoded rows bytes n (known.run-n.ensures.ends ∙ omega))
+      ∙ ap (λ n. encode rows (take n bytes)) is_length,
+      known.split_at-piece.ensures.rest ∙ ap (λ n. drop n bytes) is_length)
+
+pub encode-to_string-pieces-preserved {𝓁} : encode-to_string-pieces-preserved-goal {𝓁}
+encode-to_string-pieces-preserved known =
+    let rows = known.args.set.now.rows in
+    let bytes = known.args.bytes.now in
+    let i = known.pieces.i in
+    let stop = known.run-stop.result in
+    let copied : Encoded rows bytes known.borrow-extend_from_slice.new stop =
+      subst (λ it. Encoded rows bytes it stop) (sym (appended known.extend_from_slice.ensures.value))
+        (run-added rows bytes known.pieces.text known.index.result.now i stop known.run-stop.ensures.ends
+          known.run-stop.ensures.fits.1 known.index.ensures.value known.pieces.invariant) in
+    elim known.if-i-len.branch [
+      | inl way ↦
+        subst (λ it. Encoded rows bytes it known.if-i-len.i)
+          (sym (way.text-is ∙ appended way.extend_from_slice-then-i-len.ensures.value))
+          (escape-added rows bytes known.borrow-extend_from_slice.new way.as_bytes.result.now i stop
+            way.element-bytes.value known.if-i-len.i known.run-stop.ensures.ends known.pieces.invariant.0
+            (omega (way.if-i-len.is, known.len-3.ensures.value)) way.element-bytes.is
+            (way.as_bytes.ensures.same ∙ way.percent_encode_byte.ensures.value) (way.i-is ∙ way.i.is) copied)
+      | inr way ↦ rw (way.text-is, way.i-is) copied
+    ]
+
+pub encode-to_string-from_utf8_unchecked-requires {𝓁} : encode-to_string-from_utf8_unchecked-requires-goal {𝓁}
+encode-to_string-from_utf8_unchecked-requires known =
+    all-utf8 known.args.set.now.rows known.args.bytes.now known.pieces.text known.pieces.i
+      (omega (known.pieces-test.is, known.len-2.ensures.value))
+      (are-bytes known.args.bytes.now known.ranges.bytes-items) known.pieces.invariant
+
+pub encode-to_string-returns {𝓁} : encode-to_string-returns-goal {𝓁}
+encode-to_string-returns known =
+    known.from_utf8_unchecked.ensures.value
+    ∙ all-added known.args.set.now.rows known.args.bytes.now known.pieces.text known.pieces.i
+        (omega (known.pieces-test.is, known.len-2.ensures.value)) known.pieces.invariant
+
+-- ---- The public items
+
+pub impl-fmt-Display-for-PercentEncode-fmt-pieces-init {𝓁}
+    : impl-fmt-Display-for-PercentEncode-fmt-pieces-init-goal {𝓁}
+impl-fmt-Display-for-PercentEncode-fmt-pieces-init known = nothing_yet refl
+
+pub impl-fmt-Display-for-PercentEncode-fmt-pieces-preserved {𝓁}
+    : impl-fmt-Display-for-PercentEncode-fmt-pieces-preserved-goal {𝓁}
+impl-fmt-Display-for-PercentEncode-fmt-pieces-preserved known =
+    let rows = known.args.self.now.ascii_set.now.rows in
+    let rest = known.pieces.rest.now in
+    let whole = encode rows known.args.self.now.bytes.now in
+    let it = known.in-Some.field-0 in
+    let found = next-some rows rest it known.next_piece.result known.in-Some.is known.next_piece.ensures.value in
+    then_written known.pieces.invariant known.write_str.ensures.value
+      (λ front so_far.
+        piece-shown whole rows rest front it.0.now it.1.now (piece_length rows rest) found.1 found.2 so_far)
+
+pub impl-fmt-Display-for-PercentEncode-fmt-returns {𝓁} : impl-fmt-Display-for-PercentEncode-fmt-returns-goal {𝓁}
+impl-fmt-Display-for-PercentEncode-fmt-returns known =
+    let rows = known.args.self.now.ascii_set.now.rows in
+    let rest = known.pieces.rest.now in
+    let whole = encode rows known.args.self.now.bytes.now in
+    let empty : rest ≡ [] =
+      next-none rows rest known.next_piece.result known.in-None.is known.next_piece.ensures.value in
+    let shown = all-shown whole rows rest empty known.pieces.invariant in
+    grind (auto, shown, known.end-f)
+
+pub impl-From-PercentEncode-a-for-CowStr-a-from-returns-then-is_empty {𝓁}
+    : impl-From-PercentEncode-a-for-CowStr-a-from-returns-then-is_empty-goal {𝓁}
+impl-From-PercentEncode-a-for-CowStr-a-from-returns-then-is_empty known =
+    let rows = known.args.it.ascii_set.now.rows in
+    let bytes = known.args.it.bytes.now in
+    let it = known.in-Some.field-0 in
+    let found = next-some rows bytes it known.next_piece-piece.result known.in-Some.is
+        known.next_piece-piece.ensures.value in
+    let empty : length it.1.now ≡ 0 = grind only (known.is_empty.ensures.value, known.if-is_empty.is) in
+    last-piece rows bytes it.0.now it.1.now found.1 found.2 empty
+
+pub impl-From-PercentDecode-a-for-CowSlice-a-u8-from-returns {𝓁}
+    : impl-From-PercentDecode-a-for-CowSlice-a-u8-from-returns-goal {𝓁}
+impl-From-PercentDecode-a-for-CowSlice-a-u8-from-returns known =
+    let text = known.args.it.bytes.now in
+    let is = text-cow text known.if_any.result known.if_any.ensures.value in
+    elim known.match-if_any.branch [
+      | inl way ↦
+        let found = some-decoded text known.if_any.result way.in-Some.field-0 way.in-Some.is is in
+        rw way.value-is (ap not found.0, found.1)
+      | inr way ↦
+        let same = none-decoded text known.if_any.result way.in-None.is is in
+        rw way.value-is (ap not same.0, same.1)
+    ]
+
+pub impl-PercentDecode-a-decode_utf8-returns {𝓁} : impl-PercentDecode-a-decode_utf8-returns-goal {𝓁}
+impl-PercentDecode-a-decode_utf8-returns known =
+    let text = known.args.self.bytes.now in
+    let is = text-cow text known.if_any.result known.if_any.ensures.value in
+    elim known.match-if_any.branch [
+      | inl way ↦
+        let found = some-decoded text known.if_any.result way.in-Some.field-0 way.in-Some.is is in
+        let copied = way.as_slice.ensures.value ∙ found.1 in
+        elim way.match-from_utf8.branch [
+          | inl good ↦
+            let valid = rw good.in-Ok.is at way.from_utf8.ensures.value in
+            rw (way.value-is, good.value-is)
+              (subst IsUtf8 copied valid.0, (ap not found.0, good.from_utf8_unchecked.ensures.value ∙ found.1))
+          | inr bad ↦
+            let invalid = rw bad.in-Err.is at way.from_utf8.ensures.value in
+            let place = rw bad.in-Err.is at way.from_utf8.ensures.locates in
+            rw (way.value-is, bad.value-is)
+              (subst (λ it. ¬ (IsUtf8 it)) copied invalid,
+                subst (λ it. IsError it bad.in-Err.field-0.valid_up_to bad.in-Err.field-0.error_len) copied place)
+        ]
+      | inr way ↦
+        let same = none-decoded text known.if_any.result way.in-None.is is in
+        elim way.match-from_utf8-in-None.branch [
+          | inl good ↦
+            let valid = rw good.in-Ok-from_utf8.is at way.from_utf8-in-None.ensures.value in
+            rw (way.value-is, good.value-is) (subst IsUtf8 same.1 valid.0, (ap not same.0, valid.1 ∙ same.1))
+          | inr bad ↦
+            let invalid = rw bad.in-Err-from_utf8.is at way.from_utf8-in-None.ensures.value in
+            let place = rw bad.in-Err-from_utf8.is at way.from_utf8-in-None.ensures.locates in
+            rw (way.value-is, bad.value-is)
+              (subst (λ it. ¬ (IsUtf8 it)) same.1 invalid,
+                subst (λ it. IsError it bad.in-Err-from_utf8.field-0.valid_up_to bad.in-Err-from_utf8.field-0.error_len)
+                  same.1 place)
+        ]
+    ]

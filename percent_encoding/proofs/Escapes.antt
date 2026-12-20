@@ -1,0 +1,50 @@
+-- Copyright 2026 The percent-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The table of escapes has the right entries. The proof checker computes each of them.
+from RattleGenerated.Prelude use ThisTarget
+mod Escapes {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.percent_encoding.crate.contracts {𝓁} use encode-ESCAPES-value
+from Rattle.percent_encoding.crate.proofs.Runs use cut_out
+from Rattle.percent_encoding.specs use digit, escape
+from native.Bool use eqb
+from native.List use drop, length, take
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev matches : (byte : ℕ) → List ℕ → Bool
+matches byte (a ∷ b ∷ c ∷ rest) =
+    eqb a 37 && (eqb b (digit (byte / 16)) && (eqb c (digit (byte % 16)) && matches (suc byte) rest))
+matches _ _ = true
+
+found : (from at : ℕ) (list : List ℕ) → matches from list ≡ true → 3 * at + 2 < length list
+    → take 3 (drop (3 * at) list) ≡ escape (from + at)
+found _ _ [] _ below = absurd omega
+found _ _ (_ ∷ []) _ below = absurd omega
+found _ _ (_ ∷ _ ∷ []) _ below = absurd omega
+found from zero (a ∷ b ∷ c ∷ rest) fine _ =
+    let same : from + zero ≡ from = omega in
+    rw same (grind_qf only fine)
+found from (suc at) (a ∷ b ∷ c ∷ rest) fine below =
+    let next : from + suc at ≡ suc from + at = omega in
+    let later : 3 * suc at ≡ suc (suc (suc (3 * at))) = omega in
+    rw (next, later) (found (suc from) at rest (grind_qf only fine) omega)
+
+table : matches 0 encode-ESCAPES-value ≡ true
+unfolding digit
+table = refl
+
+many : length encode-ESCAPES-value ≡ 768
+many = refl
+
+pub entry_is : (byte from : ℕ) (entry : List ℕ) → byte < 256 → from ≡ 3 * byte
+    → entry ≡ drop from (take (from + 3) encode-ESCAPES-value)
+    → entry ≡ escape byte
+entry_is byte from entry small is_from is =
+    cut_out encode-ESCAPES-value entry from (from + 3) 3 is refl
+    ∙ ap (λ n. take 3 (drop n encode-ESCAPES-value)) is_from
+    ∙ found 0 byte encode-ESCAPES-value table (omega (small, many))
+    ∙ ap escape omega

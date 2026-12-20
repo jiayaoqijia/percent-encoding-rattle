@@ -1,0 +1,133 @@
+-- Copyright 2026 The percent-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the iterators give at a time, and whether a `Cow` borrows.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌
+from Rattle.core.specs.Traits.Iterator use Lifted, Steps
+from Rattle.core.specs.Traits.Iterator.Ending use Remaining
+from Rattle.percent_encoding.specs.Text use encode, is_encoded, is_escape, value
+from Rattle.percent_encoding.types use PercentDecode, PercentEncode
+from Rattle.std.types use borrow-cow-Cow as Cow
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, ltb
+from native.List use drop, length, length-drop, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌≡◌
+
+-- ---- Encoding
+
+-- How many bytes come before the first one that stops.
+abbrev pub run : (stops : ℕ → Bool) → List ℕ → ℕ
+run _ [] = 0
+run stops (byte ∷ rest) = cond (stops byte) 0 (suc (run stops rest))
+
+-- How many bytes the next piece is for: one that is encoded, or all up to the next such one.
+abbrev pub piece_length : (rows : List ℕ) → List ℕ → ℕ
+piece_length _ [] = 0
+piece_length rows (byte ∷ rest) = cond (is_encoded rows byte) 1 (suc (run (is_encoded rows) rest))
+
+abbrev pub YieldsPiece : Steps {0} PercentEncode (RefValue (List ℕ))
+YieldsPiece before none after = (before.bytes.now ≡ []) × (after ≡ before)
+YieldsPiece before (some piece) after =
+    let rows = before.ascii_set.now.rows in
+    let n = piece_length rows before.bytes.now in
+    (before.bytes.now ≢ [])
+    × (piece.now ≡ encode rows (take n before.bytes.now))
+    × (after.bytes.now ≡ drop n before.bytes.now)
+    × (after.ascii_set ≡ before.ascii_set)
+
+-- The text that pieces make up.
+abbrev pub joined : List (RefValue (List ℕ)) → List ℕ
+joined [] = []
+joined (piece ∷ rest) = piece.now ++ joined rest
+
+-- Whether there is at most one piece.
+abbrev pub is_one_piece : (rows : List ℕ) → List ℕ → Bool
+is_one_piece rows bytes = eqb (piece_length rows bytes) (length bytes)
+
+-- ---- Decoding
+
+-- The byte that comes next, and the text after it.
+abbrev pub next_byte : List ℕ → Option (ℕ × List ℕ)
+next_byte [] = none
+next_byte (c ∷ []) = some (c, [])
+next_byte (c ∷ d ∷ []) = some (c, [ d ])
+next_byte (c ∷ high ∷ low ∷ rest) =
+    cond (is_escape c high low) (some (value high * 16 + value low, rest)) (some (c, high ∷ low ∷ rest))
+
+-- The byte of two digits that may follow a `%`.
+abbrev pub after_percent : List ℕ → Option ℕ
+after_percent (high ∷ low ∷ _) =
+    cond (ltb (value high) 16 && ltb (value low) 16) (some (value high * 16 + value low)) none
+after_percent _ = none
+
+abbrev pub IsNext : Option (ℕ × List ℕ) → Option (ℕ × RefValue (List ℕ)) → Type 0
+IsNext none it = it ≡ none
+IsNext (some (byte, rest)) it = it ≡ some (byte, record { now = rest })
+
+abbrev pub YieldsByte : Steps {0} PercentDecode ℕ
+YieldsByte before none after = (before.bytes.now ≡ []) × (after ≡ before)
+YieldsByte before (some byte) after = next_byte before.bytes.now ≡ some (byte, after.bytes.now)
+
+-- ---- Results that may borrow
+
+-- Such a `Cow` has these contents, and borrows them or owns them as `borrows` says.
+abbrev pub IsCow : (borrows : Bool) (contents : List ℕ) → Cow (RefValue (List ℕ)) (List ℕ) → Type 0
+IsCow borrows contents (Cow.Borrowed it) = (borrows ≡ true) × (it.now ≡ contents)
+IsCow borrows contents (Cow.Owned it) = (borrows ≡ false) × (it ≡ contents)
+
+-- ---- How long the iterators go on
+
+-- Each step takes at least one byte.
+pub piece-is-long : (rows bytes : List ℕ) → bytes ≢ [] → 0 < piece_length rows bytes
+piece-is-long _ [] some_are = absurd (some_are refl)
+piece-is-long rows (byte ∷ rest) _ = go (is_encoded rows byte)
+  where
+    go : (b : Bool) → 0 < cond b 1 (suc (run (is_encoded rows) rest))
+    go true = omega
+    go false = omega
+
+pub piece-shortens : (rows bytes : List ℕ) → bytes ≢ [] → length (drop (piece_length rows bytes) bytes) < length bytes
+piece-shortens rows [] some_are = absurd (some_are refl)
+piece-shortens rows (byte ∷ rest) some_are =
+    let n = piece_length rows (byte ∷ rest) in
+    let long : 0 < n = piece-is-long rows (byte ∷ rest) some_are in
+    omega (length-drop n (byte ∷ rest), long)
+
+same_rest : (one byte : ℕ) (later rest : List ℕ)
+    → ◌≡◌ {A = Option (ℕ × List ℕ)} (some (one, later)) (some (byte, rest))
+    → later ≡ rest
+same_rest _ _ _ _ is = cc only is
+
+pub byte-shortens : (text : List ℕ) (byte : ℕ) (rest : List ℕ) → next_byte text ≡ some (byte, rest)
+    → length rest < length text
+byte-shortens [] _ _ clash = absurd (cc only clash)
+byte-shortens (c ∷ []) byte rest is = omega (ap length (same_rest c byte [] rest is))
+byte-shortens (c ∷ d ∷ []) byte rest is = omega (ap length (same_rest c byte [ d ] rest is))
+byte-shortens (c ∷ high ∷ low ∷ later) byte rest is = go (is_escape c high low) is
+  where
+    go : (b : Bool)
+        → ◌≡◌ {A = Option (ℕ × List ℕ)}
+            (cond b (some (value high * 16 + value low, later)) (some (c, high ∷ low ∷ later)))
+            (some (byte, rest))
+        → length rest < suc (suc (suc (length later)))
+    go true same = omega (ap length (same_rest (value high * 16 + value low) byte later rest same))
+    go false same = omega (ap length (same_rest c byte (high ∷ low ∷ later) rest same))
+
+abbrev pub pieces_left {ℓ} : Remaining (Lifted {ℓ} YieldsPiece)
+pieces_left = record {
+  at_most = λ it. length it.bytes.now;
+  shrinks = λ before piece after step _.
+      let shorter = piece-shortens before.ascii_set.now.rows before.bytes.now step.lower.0 in
+      omega (shorter, ap length step.lower.2);
+}
+
+abbrev pub bytes_left {ℓ} : Remaining (Lifted {ℓ} YieldsByte)
+bytes_left = record {
+  at_most = λ it. length it.bytes.now;
+  shrinks = λ before byte after step _. byte-shortens before.bytes.now byte after.bytes.now step.lower;
+}

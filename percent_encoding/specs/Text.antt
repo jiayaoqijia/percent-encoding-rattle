@@ -1,0 +1,69 @@
+-- Copyright 2026 The percent-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Percent-encoding as in the URL standard of the WHATWG, https://url.spec.whatwg.org/#percent-encoded-bytes
+--
+-- A byte is a number below 256, and a text is the list of its bytes. This file is all that a reader has to compare
+-- with that standard and with the documentation of the Rust crate `percent-encoding`.
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bits use test_bit
+from native.Bool use eqb, leb, ltb
+from native.List use get_or
+from std.Bool use Bool, cond, false, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ---- Encoding
+
+-- 0 to 9 are `0` to `9`, and 10 to 15 are `A` to `F`.
+unfoldable pub digit : ℕ → ℕ
+digit v = cond (ltb v 10) (48 + v) (55 + v)
+
+-- `%` and two digits, of which the one for the byte's high half comes first.
+abbrev pub escape : ℕ → List ℕ
+escape byte = [ 37, digit (byte / 16), digit (byte % 16) ]
+
+-- Whether a set has a byte below 128. Its 16 rows are numbers, and the byte's low half says which one.
+unfoldable pub contains : (rows : List ℕ) → ℕ → Bool
+contains rows byte = test_bit (get_or rows (byte % 16) 0) (byte / 16)
+
+-- Bytes that aren't ASCII are always encoded.
+abbrev pub is_encoded : (rows : List ℕ) → ℕ → Bool
+is_encoded rows byte = leb 128 byte || contains rows byte
+
+-- The sets that the library defines, `CONTROLS` and `NON_ALPHANUMERIC`, as what they have below 128.
+abbrev pub is_control : ℕ → Bool
+is_control byte = ltb byte 32 || eqb byte 127
+
+abbrev pub is_alphanumeric : ℕ → Bool
+is_alphanumeric byte =
+    (leb 48 byte && leb byte 57) || ((leb 65 byte && leb byte 90) || (leb 97 byte && leb byte 122))
+
+abbrev pub encode : (rows : List ℕ) → List ℕ → List ℕ
+encode _ [] = []
+encode rows (byte ∷ rest) = cond (is_encoded rows byte) (escape byte) [ byte ] ++ encode rows rest
+
+-- ---- Decoding
+
+-- What a digit stands for, in either case. It is 16 for every other character.
+unfoldable pub value : ℕ → ℕ
+value c =
+    cond (leb 48 c && leb c 57) (c - 48)
+      (cond (leb 65 c && leb c 70) (c - 55)
+        (cond (leb 97 c && leb c 102) (c - 87) 16))
+
+abbrev pub is_escape : (c high low : ℕ) → Bool
+is_escape c high low = eqb c 37 && (ltb (value high) 16 && ltb (value low) 16)
+
+-- A `%` that two digits don't follow stays as it is, and so does every other character.
+abbrev pub decode : List ℕ → List ℕ
+decode [] = []
+decode (c ∷ []) = [ c ]
+decode (c ∷ d ∷ []) = [ c, d ]
+decode (c ∷ high ∷ low ∷ rest) =
+    cond (is_escape c high low) ((value high * 16 + value low) ∷ decode rest) (c ∷ decode (high ∷ low ∷ rest))
+
+-- Whether anything is decoded.
+abbrev pub has_escape : List ℕ → Bool
+has_escape (c ∷ high ∷ low ∷ rest) = is_escape c high low || has_escape (high ∷ low ∷ rest)
+has_escape _ = false

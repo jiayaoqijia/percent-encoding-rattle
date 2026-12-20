@@ -1,0 +1,56 @@
+-- Copyright 2026 The percent-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Which bytes the library's own sets have. The proof checker tries all 128.
+from RattleGenerated.Prelude use ThisTarget
+mod Constants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.percent_encoding.crate.contracts {𝓁} use ascii_set-CONTROLS-value, ascii_set-NON_ALPHANUMERIC-value
+from Rattle.percent_encoding.specs use contains, is_alphanumeric, is_control
+from native.Bits use test_bit
+from std.Bool use Bool, cond, not, true, ◌&&◌
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+same : Bool → Bool → Bool
+same a b = cond a b (not b)
+
+same-is : (a b : Bool) → same a b ≡ true → a ≡ b
+unfolding same
+same-is a b is = grind_qf
+
+check : (rows : List ℕ) (has : ℕ → Bool) → ℕ → Bool
+check rows has zero = true
+check rows has (suc n) = same (contains rows n) (has n) && check rows has n
+
+checked : (rows : List ℕ) (has : ℕ → Bool) (n byte : ℕ) → check rows has n ≡ true → byte < n
+    → contains rows byte ≡ has byte
+unfolding check
+checked rows has zero byte _ below = absurd omega
+checked rows has (suc n) byte fine below =
+    let cases : (byte ≡ n) ⊎ (byte < n) = omega in
+    elim cases [
+      | inl is ↦
+        ap (contains rows) is
+        ∙ same-is (contains rows n) (has n) (grind_qf only fine)
+        ∙ ap has (let it : n ≡ byte = omega in it)
+      | inr less ↦ checked rows has n byte (grind_qf only fine) less
+    ]
+
+controls : check ascii_set-CONTROLS-value.now.rows is_control 128 ≡ true
+unfolding check same contains test_bit
+controls = refl
+
+others : check ascii_set-NON_ALPHANUMERIC-value.now.rows (λ it. not (is_alphanumeric it)) 128 ≡ true
+unfolding check same contains test_bit
+others = refl
+
+pub controls-are : (byte : ℕ) → byte < 128 → contains ascii_set-CONTROLS-value.now.rows byte ≡ is_control byte
+controls-are byte below = checked ascii_set-CONTROLS-value.now.rows is_control 128 byte controls below
+
+pub others-are : (byte : ℕ) → byte < 128
+    → contains ascii_set-NON_ALPHANUMERIC-value.now.rows byte ≡ not (is_alphanumeric byte)
+others-are byte below =
+    checked ascii_set-NON_ALPHANUMERIC-value.now.rows (λ it. not (is_alphanumeric it)) 128 byte others below

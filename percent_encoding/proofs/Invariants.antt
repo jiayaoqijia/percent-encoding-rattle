@@ -1,0 +1,60 @@
+-- Copyright 2026 The percent-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌
+use Rattle.percent_encoding.crate.given {𝓁} as asked_for
+from Rattle.percent_encoding.crate.proofs.Pieces use Encoded
+from Rattle.percent_encoding.crate.proofs.Reading use Decoded, Searched
+from Rattle.percent_encoding.crate.proofs.Runs use Reached
+from Rattle.percent_encoding.crate.proofs.Sets use Changed, inverted, united
+from Rattle.percent_encoding.specs use encode
+from Rattle.std.specs.Lemmas.Fmt use HasShown
+from native.List use length
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub ascii_set-impl-AsciiSet-union : asked_for.ascii_set-impl-AsciiSet-union-given
+ascii_set-impl-AsciiSet-union = record {
+  loop-i = λ now. Changed (united now.self.now.rows now.other.rows) now.self.now.rows now.rows now.i;
+  loop-i-measure = λ now. 16 - now.i;
+}
+
+abbrev pub ascii_set-impl-AsciiSet-complement : asked_for.ascii_set-impl-AsciiSet-complement-given
+ascii_set-impl-AsciiSet-complement = record {
+  loop-i = λ now. Changed (inverted now.self.now.rows) now.self.now.rows now.rows now.i;
+  loop-i-measure = λ now. 16 - now.i;
+}
+
+abbrev pub scan-run : (generics : _) → asked_for.scan-run-given generics
+scan-run generics = record {
+  groups = λ now. Reached (generics.S-Stop.stops now.stop) now.bytes.now now.from now.i;
+  groups-measure = λ now. length now.bytes - now.i;
+  bytes = λ now. Reached (generics.S-Stop.stops now.stop) now.bytes.now now.from now.i;
+  bytes-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub decode-if_any : asked_for.decode-if_any-given
+decode-if_any = record {
+  search = λ now. Searched now.text.now now.i;
+  search-measure = λ now. length now.text - now.i;
+  pieces = λ now. Decoded now.text.now now.bytes now.i;
+  pieces-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub encode-to_string : asked_for.encode-to_string-given
+encode-to_string = record {
+  pieces = λ now. Encoded now.set.now.rows now.bytes.now now.text now.i;
+  pieces-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub impl-fmt-Display-for-PercentEncode-fmt : asked_for.impl-fmt-Display-for-PercentEncode-fmt-given
+impl-fmt-Display-for-PercentEncode-fmt = record {
+  pieces = λ now.
+    let rows = now.self.now.ascii_set.now.rows in
+    HasShown (λ done. done ++ encode rows now.rest.now ≡ encode rows now.self.now.bytes.now) now.args.f.old now.f.old;
+  pieces-measure = λ now. length now.rest;
+}

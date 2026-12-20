@@ -1,0 +1,41 @@
+// Copyright 2026 The percent-encoding-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Writes and reads percent-encoded text, and proves something about a function that does.
+
+#![targets("x86_64-linux")]
+
+use percent_encoding::{AsciiSet, CONTROLS, NON_ALPHANUMERIC, percent_decode, percent_encode, utf8_percent_encode};
+use std::borrow::CowSlice;
+
+ghost { from Rattle.percent_encoding.specs use decode };
+
+/// https://url.spec.whatwg.org/#fragment-percent-encode-set
+const FRAGMENT: &AsciiSet = &CONTROLS.add(b' ').add(b'"').add(b'<').add(b'>').add(b'`');
+
+/// Writes a text as one component of a URL, and leaves what is already encoded as it is. The contract says that the
+/// result stands for the same bytes.
+#[total]
+pub fn component(text: &str) -> String
+    ensures { decode result ≡ decode text.now }
+{
+    let bytes: CowSlice<'_, u8> = percent_decode(text.as_bytes()).into();
+    percent_encode(&bytes, NON_ALPHANUMERIC).to_string()
+}
+
+#[unconfined]
+fn main() {
+    assert!(utf8_percent_encode("foo <bar>", FRAGMENT).to_string() == "foo%20%3Cbar%3E");
+    assert!(utf8_percent_encode("foo bar?", NON_ALPHANUMERIC).to_string() == "foo%20bar%3F");
+
+    match percent_decode(b"foo%20bar%3f").decode_utf8() {
+        Ok(text) => assert!(&*text == "foo bar?"),
+        Err(_) => panic!("not UTF-8"),
+    }
+    let bytes: Vec<u8> = percent_decode(b"100% %zz %41").collect();
+    assert!(bytes.as_slice() == b"100% %zz A");
+
+    for text in ["caf%c3%a9 au lait", "50% off", "a/b%2Fc"] {
+        println!("{}", component(text));
+    }
+}

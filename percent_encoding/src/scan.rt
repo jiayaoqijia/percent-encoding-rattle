@@ -1,0 +1,87 @@
+// Copyright 2026 The percent-encoding-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Looking for the next byte that has to change, 16 at a time.
+
+use crate::AsciiSet;
+use core::simd::Mask;
+use core::simd::prelude::*;
+
+/// What ends a run of bytes that stay as they are.
+pub(crate) trait Stop: Copy {
+    ghost stops: { Self → ℕ → Bool };
+
+    fn is_stop(self, byte: u8) -> bool
+        ensures { result ≡ stops self byte };
+
+    /// Which of 16 bytes are such ones.
+    fn marks(self, group: u8x16) -> Mask<i8, 16>
+        ensures { specs.bools result ≡ specs.map (stops self) group };
+}
+
+/// A byte that has to be encoded.
+#[derive(Clone, Copy)]
+pub(crate) struct Encoded<'a> {
+    pub(crate) set: &'a AsciiSet,
+}
+
+/// The bit for each high half. The bytes from 128 on are looked at apart.
+const BITS: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 0, 0, 0, 0, 0, 0, 0, 0];
+
+impl Stop for Encoded<'_> {
+    ghost stops = { λ it. specs.is_encoded it.set.now.rows };
+
+    #[inline(always)]
+    fn is_stop(self, byte: u8) -> bool {
+        byte >= 128 || self.set.contains(byte)
+    }
+
+    #[inline(always)]
+    fn marks(self, group: u8x16) -> Mask<i8, 16> {
+        let row = u8x16::from_array(self.set.rows).swizzle_dyn(group & u8x16::splat(15));
+        let bit = u8x16::from_array(BITS).swizzle_dyn(group >> u8x16::splat(4));
+        (row & bit).simd_ne(u8x16::splat(0)) | group.simd_ge(u8x16::splat(128))
+    }
+}
+
+/// A `%`.
+#[derive(Clone, Copy)]
+pub(crate) struct Percent;
+
+impl Stop for Percent {
+    ghost stops = { λ _ byte. eqb byte 37 };
+
+    #[inline(always)]
+    fn is_stop(self, byte: u8) -> bool {
+        byte == b'%'
+    }
+
+    #[inline(always)]
+    fn marks(self, group: u8x16) -> Mask<i8, 16> {
+        group.simd_eq(u8x16::splat(b'%'))
+    }
+}
+
+/// How many bytes come before the first one that stops, from `from` on. The result is its place.
+#[inline(always)]
+pub(crate) fn run<S: Stop>(stop: S, bytes: &[u8], from: usize) -> usize
+    requires { from ≤ length bytes.now }
+    ensures ends { result ≡ from + specs.run (S-Stop.stops stop) (drop from bytes.now) }
+    ensures fits { (from ≤ result) × (result ≤ length bytes.now) }
+{
+    // Runs are often empty, and one byte is looked at sooner than 16.
+    if from < bytes.len() && stop.is_stop(bytes[from]) {
+        return from;
+    }
+    let mut i = from;
+    'groups: while bytes.len() - i >= 16 {
+        if let Some(place) = stop.marks(u8x16::from_slice(bytes.split_at(i).1)).first_set() {
+            return i + place;
+        }
+        i += 16;
+    }
+    'bytes: while i < bytes.len() && !stop.is_stop(bytes[i]) {
+        i += 1;
+    }
+    i
+}

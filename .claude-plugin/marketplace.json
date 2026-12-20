@@ -1,0 +1,15 @@
+{
+  "name": "percent-encoding-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use percent-encoding-rattle, proved percent-encoding and decoding for Rattle: the exact text for any set of characters, and the exact bytes, also for a broken %.",
+  "plugins": [
+    {
+      "name": "percent-encoding-rattle",
+      "source": "./",
+      "description": "Use percent-encoding-rattle, proved percent-encoding and decoding for Rattle: the exact text for any set of characters, and the exact bytes, also for a broken %."
+    }
+  ]
+}

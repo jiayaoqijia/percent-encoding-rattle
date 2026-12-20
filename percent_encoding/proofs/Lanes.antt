@@ -1,0 +1,149 @@
+-- Copyright 2026 The percent-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Which lanes of a vector hold a byte that stops, as a function of the bytes that were loaded.
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Lemmas.Numbers.Simd use zip_with-flip
+from Rattle.percent_encoding.specs use contains, is_encoded
+from native.Bits use bit_and-two-pow, bit_and-two-pow-sub-one, test_bit
+from native.Bool use eqb, leb
+from native.List use get_or, length, length-map, replicate
+from std.Bool use Bool, cond, false, not, true, ◌||◌
+from std.List use List, map, zip_with, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Every operation is a function of one lane
+
+pub against : {A B C : Type 0} (f : A → B → C) (group : List A) (n : ℕ) (b : B) → length group ≡ n
+    → zip_with f group (replicate n b) ≡ map (λ x. f x b) group
+unfolding replicate zip_with
+against f [] zero b _ = refl
+against f [] (suc n) b size = absurd omega
+against f (x ∷ group) zero b size = absurd omega
+against f (x ∷ group) (suc n) b size = ap (λ it. f x b ∷ it) (against f group n b omega)
+
+of_map : {A B C : Type 0} (g : B → C) (f : A → B) (group : List A) → map g (map f group) ≡ map (λ x. g (f x)) group
+of_map g f [] = refl
+of_map g f (x ∷ group) = ap (λ it. g (f x) ∷ it) (of_map g f group)
+
+both : {A B C D : Type 0} (op : B → C → D) (f : A → B) (g : A → C) (group : List A)
+    → zip_with op (map f group) (map g group) ≡ map (λ x. op (f x) (g x)) group
+unfolding zip_with
+both op f g [] = refl
+both op f g (x ∷ group) = ap (λ it. op (f x) (g x) ∷ it) (both op f g group)
+
+-- What a table has for each lane.
+looked_up : (op : ℕ → ℕ → ℕ) (source table group other places found : List ℕ) (b : ℕ)
+    → source ≡ table
+    → length group ≡ 16
+    → other ≡ replicate 16 b
+    → places ≡ zip_with op group other
+    → found ≡ map (λ i. get_or source i 0) places
+    → found ≡ map (λ x. get_or table (op x b) 0) group
+looked_up op source table group other places found b is_table size is_other is_places is_found =
+    is_found
+    ∙ (λ j. map (λ i. get_or (is_table j) i 0)
+      ((is_places ∙ ap (zip_with op group) is_other ∙ against op group 16 b size) j))
+    ∙ of_map (λ i. get_or table i 0) (λ x. op x b) group
+
+-- ---- One lane
+
+abbrev pub bits : List ℕ
+bits = [ 1, 2, 4, 8, 16, 32, 64, 128, 0, 0, 0, 0, 0, 0, 0, 0 ]
+
+bit_is : (j : ℕ) → j < 8 → get_or bits j 0 ≡ 2 ^ j
+bit_is zero _ = refl
+bit_is (suc zero) _ = refl
+bit_is (suc (suc zero)) _ = refl
+bit_is (suc (suc (suc zero))) _ = refl
+bit_is (suc (suc (suc (suc zero)))) _ = refl
+bit_is (suc (suc (suc (suc (suc zero))))) _ = refl
+bit_is (suc (suc (suc (suc (suc (suc zero)))))) _ = refl
+bit_is (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = refl
+bit_is (suc (suc (suc (suc (suc (suc (suc (suc _)))))))) below = absurd omega
+
+abbrev in_set : (rows : List ℕ) → ℕ → Bool
+in_set rows x = not (eqb (bit_and (get_or rows (bit_and x 15) 0) (get_or bits (x / 2 ^ (4 % 8)) 0)) 0)
+
+lane_is : (rows : List ℕ) (x : ℕ) → (in_set rows x || leb 128 x) ≡ is_encoded rows x
+unfolding contains
+lane_is rows x = go (leb 128 x) refl
+  where
+    one_bit : (b : Bool) (j : ℕ) → j < 8 → not (eqb (cond b (2 ^ j) 0) 0) ≡ b
+    one_bit false _ _ = refl
+    one_bit true j below = ap (λ n. not (eqb n 0)) (sym (bit_is j below)) ∙ nonzero j below
+      where
+        nonzero : (j : ℕ) → j < 8 → not (eqb (get_or bits j 0) 0) ≡ true
+        nonzero zero _ = refl
+        nonzero (suc zero) _ = refl
+        nonzero (suc (suc zero)) _ = refl
+        nonzero (suc (suc (suc zero))) _ = refl
+        nonzero (suc (suc (suc (suc zero)))) _ = refl
+        nonzero (suc (suc (suc (suc (suc zero))))) _ = refl
+        nonzero (suc (suc (suc (suc (suc (suc zero)))))) _ = refl
+        nonzero (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = refl
+        nonzero (suc (suc (suc (suc (suc (suc (suc (suc _)))))))) below = absurd omega
+    go : (b : Bool) → leb 128 x ≡ b → (in_set rows x || b) ≡ (b || contains rows x)
+    go true _ = always (in_set rows x)
+      where
+        always : (a : Bool) → (a || true) ≡ true
+        always true = refl
+        always false = refl
+    go false is =
+        let below : x / 16 < 8 = grind only is in
+        never (in_set rows x)
+        ∙ (λ j. not (eqb (bit_and (get_or rows (bit_and-two-pow-sub-one 4 x j) 0) (bit_is (x / 16) below j)) 0))
+        ∙ ap (λ n. not (eqb n 0)) (bit_and-two-pow (x / 16) (get_or rows (x % 16) 0))
+        ∙ one_bit (test_bit (get_or rows (x % 16) 0) (x / 16)) (x / 16) below
+      where
+        never : (a : Bool) → (a || false) ≡ a
+        never true = refl
+        never false = refl
+
+-- ---- All steps together
+
+pub encoded : (rows group source n15 low row source' n4 high bit joined zeros n128 : List ℕ)
+    (in_rows too_large result : List Bool)
+    → length group ≡ 16
+    → source ≡ rows
+    → n15 ≡ replicate 16 15
+    → low ≡ zip_with bit_and group n15
+    → row ≡ map (λ i. get_or source i 0) low
+    → source' ≡ bits
+    → n4 ≡ replicate 16 4
+    → high ≡ zip_with (λ x y. x / 2 ^ (y % 8)) group n4
+    → bit ≡ map (λ i. get_or source' i 0) high
+    → joined ≡ zip_with bit_and row bit
+    → zeros ≡ replicate 16 0
+    → in_rows ≡ map not (zip_with eqb joined zeros)
+    → n128 ≡ replicate 16 128
+    → too_large ≡ zip_with leb n128 group
+    → result ≡ zip_with (λ x y. x || y) in_rows too_large
+    → result ≡ map (is_encoded rows) group
+encoded rows group source n15 low row source' n4 high bit joined zeros n128 in_rows too_large result size is_source
+  is15 is_low is_row is_source' is4 is_high is_bit is_joined is0 is_in_rows is128 is_too_large is_result =
+    let row' : row ≡ map (λ x. get_or rows (bit_and x 15) 0) group =
+      looked_up bit_and source rows group n15 low row 15 is_source size is15 is_low is_row in
+    let bit' : bit ≡ map (λ x. get_or bits (x / 2 ^ (4 % 8)) 0) group =
+      looked_up (λ x y. x / 2 ^ (y % 8)) source' bits group n4 high bit 4 is_source' size is4 is_high is_bit in
+    let f : ℕ → ℕ = λ x. bit_and (get_or rows (bit_and x 15) 0) (get_or bits (x / 2 ^ (4 % 8)) 0) in
+    let joined' : joined ≡ map f group =
+      is_joined ∙ (λ j. zip_with bit_and (row' j) (bit' j))
+      ∙ both bit_and (λ x. get_or rows (bit_and x 15) 0) (λ x. get_or bits (x / 2 ^ (4 % 8)) 0) group in
+    let in_rows' : in_rows ≡ map (in_set rows) group =
+      is_in_rows
+      ∙ ap (map not)
+          ((λ j. zip_with eqb (joined' j) (is0 j))
+            ∙ against eqb (map f group) 16 0 (length-map group f ∙ size)
+            ∙ of_map (λ x. eqb x 0) f group)
+      ∙ of_map not (λ x. eqb (f x) 0) group in
+    let too_large' : too_large ≡ map (leb 128) group =
+      is_too_large
+      ∙ zip_with-flip (λ x y. leb y x) n128 group
+      ∙ ap (zip_with (λ x y. leb y x) group) is128
+      ∙ against (λ x y. leb y x) group 16 128 size in
+    is_result
+    ∙ (λ j. zip_with (λ x y. x || y) (in_rows' j) (too_large' j))
+    ∙ both (λ x y. x || y) (in_set rows) (leb 128) group
+    ∙ (λ j. map (λ x. lane_is rows x j) group)

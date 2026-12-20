@@ -1,0 +1,144 @@
+// Copyright 2026 The percent-encoding-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Sets of ASCII characters.
+
+use std::ops;
+
+/// A set of bytes below 128.
+///
+/// Row `k` is for the bytes whose low half is `k`, and its bit `j` for the one whose high half is `j`. So the row and
+/// the bit of 16 bytes can be looked up at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AsciiSet {
+    pub(crate) rows: [u8; 16],
+}
+
+impl AsciiSet {
+    pub const EMPTY: AsciiSet = AsciiSet { rows: [0; 16] };
+
+    /// Whether the set has the byte. No set has one from 128 on.
+    #[inline]
+    pub const fn contains(&self, byte: u8) -> bool
+        ensures { result ≡ specs.contains self.now.rows byte }
+    {
+        (self.rows[(byte % 16) as usize] as u32 >> (byte / 16)) % 2 == 1
+    }
+
+    /// The set with one more byte, which has to be below 128.
+    pub const fn add(&self, byte: u8) -> AsciiSet
+        requires { byte < 128 }
+        ensures {
+            (b : ℕ) → b < 128
+              → specs.contains result.rows b ≡ (eqb b byte || specs.contains self.now.rows b)
+        }
+    {
+        let mut rows = self.rows;
+        rows[(byte % 16) as usize] |= 1 << (byte / 16);
+        AsciiSet { rows }
+    }
+
+    /// The set without a byte, which has to be below 128.
+    pub const fn remove(&self, byte: u8) -> AsciiSet
+        requires { byte < 128 }
+        ensures {
+            (b : ℕ) → b < 128
+              → specs.contains result.rows b ≡ (not (eqb b byte) && specs.contains self.now.rows b)
+        }
+    {
+        let mut rows = self.rows;
+        rows[(byte % 16) as usize] &= !(1 << (byte / 16));
+        AsciiSet { rows }
+    }
+
+    /// What is in one set or in the other.
+    pub const fn union(&self, other: AsciiSet) -> AsciiSet
+        ensures {
+            (b : ℕ) → b < 128
+              → specs.contains result.rows b ≡ (specs.contains self.now.rows b || specs.contains other.rows b)
+        }
+    {
+        let mut rows = self.rows;
+        let mut i = 0;
+        while i < 16 {
+            rows[i] |= other.rows[i];
+            i += 1;
+        }
+        AsciiSet { rows }
+    }
+
+    /// What is below 128 and not in the set.
+    pub const fn complement(&self) -> AsciiSet
+        ensures { (b : ℕ) → b < 128 → specs.contains result.rows b ≡ not (specs.contains self.now.rows b) }
+    {
+        let mut rows = self.rows;
+        let mut i = 0;
+        while i < 16 {
+            rows[i] = !rows[i];
+            i += 1;
+        }
+        AsciiSet { rows }
+    }
+}
+
+impl ops::Add for AsciiSet {
+    type Output = AsciiSet;
+
+    ghost gives = {
+        λ a b result. (c : ℕ) → c < 128
+          → specs.contains result.rows c ≡ (specs.contains a.rows c || specs.contains b.rows c)
+    };
+
+    fn add(self, other: AsciiSet) -> AsciiSet {
+        self.union(other)
+    }
+}
+
+impl ops::Not for AsciiSet {
+    type Output = AsciiSet;
+
+    ghost gives = { λ a result. (c : ℕ) → c < 128 → specs.contains result.rows c ≡ not (specs.contains a.rows c) };
+
+    fn not(self) -> AsciiSet {
+        self.complement()
+    }
+}
+
+/// The bytes below 32, and 127.
+pub const CONTROLS: &AsciiSet = &AsciiSet { rows: [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 131] };
+
+/// Every byte below 128 that isn't a letter or a digit.
+pub const NON_ALPHANUMERIC: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'!')
+    .add(b'"')
+    .add(b'#')
+    .add(b'$')
+    .add(b'%')
+    .add(b'&')
+    .add(b'\'')
+    .add(b'(')
+    .add(b')')
+    .add(b'*')
+    .add(b'+')
+    .add(b',')
+    .add(b'-')
+    .add(b'.')
+    .add(b'/')
+    .add(b':')
+    .add(b';')
+    .add(b'<')
+    .add(b'=')
+    .add(b'>')
+    .add(b'?')
+    .add(b'@')
+    .add(b'[')
+    .add(b'\\')
+    .add(b']')
+    .add(b'^')
+    .add(b'_')
+    .add(b'`')
+    .add(b'{')
+    .add(b'|')
+    .add(b'}')
+    .add(b'~');

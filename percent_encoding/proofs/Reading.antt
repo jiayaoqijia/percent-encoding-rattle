@@ -1,0 +1,287 @@
+-- Copyright 2026 The percent-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What has been decoded so far, and what is left.
+
+from Prim.Native.Nat use bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.percent_encoding.crate.proofs.Runs use cut_out, run-fits, run-stops
+from Rattle.percent_encoding.specs use after_percent, decode, has_escape, next_byte, run, value
+from Rattle.percent_encoding.specs.Lemmas use decode-other
+from native.Bits use mul-two-pow-bit_or
+from native.Bool use eqb, ltb
+from native.List use drop, drop-drop, drop-take, drop_of_length-le, get_elem?, length, length-drop, take, take-add
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub is_percent : ℕ → Bool
+is_percent c = eqb c 37
+
+-- ---- A `%` by what follows it
+
+decode-percent : (rest : List ℕ)
+    → decode (37 ∷ rest)
+      ≡ elim (after_percent rest) [ none ↦ 37 ∷ decode rest | some byte ↦ byte ∷ decode (drop 2 rest) ]
+decode-percent [] = refl
+decode-percent (_ ∷ []) = refl
+decode-percent (high ∷ low ∷ rest) = go (ltb (value high) 16 && ltb (value low) 16)
+  where
+    go : (b : Bool)
+        → cond b ((value high * 16 + value low) ∷ decode rest) (37 ∷ decode (high ∷ low ∷ rest))
+          ≡ elim (cond b (some (value high * 16 + value low)) none) [
+            | none ↦ 37 ∷ decode (high ∷ low ∷ rest)
+            | some byte ↦ byte ∷ decode rest
+          ]
+    go true = refl
+    go false = refl
+
+has_escape-percent : (rest : List ℕ)
+    → has_escape (37 ∷ rest) ≡ elim (after_percent rest) [ none ↦ has_escape rest | some _ ↦ true ]
+has_escape-percent [] = refl
+has_escape-percent (_ ∷ []) = refl
+has_escape-percent (high ∷ low ∷ rest) = go (ltb (value high) 16 && ltb (value low) 16)
+  where
+    go : (b : Bool)
+        → (b || has_escape (high ∷ low ∷ rest))
+          ≡ elim (cond b (some (value high * 16 + value low)) none) [
+            | none ↦ has_escape (high ∷ low ∷ rest)
+            | some _ ↦ true
+          ]
+    go true = refl
+    go false = refl
+
+has_escape-other : (c : ℕ) (rest : List ℕ) → eqb c 37 ≡ false → has_escape (c ∷ rest) ≡ has_escape rest
+has_escape-other c [] _ = refl
+has_escape-other c (d ∷ []) _ = refl
+has_escape-other c (high ∷ low ∷ rest) other = rw other refl
+
+-- Two characters have to be there.
+is_long : (rest : List ℕ) (byte : ℕ) → after_percent rest ≡ some byte → 2 ≤ length rest
+is_long [] _ clash = absurd (cc only clash)
+is_long (_ ∷ []) _ clash = absurd (cc only clash)
+is_long (_ ∷ _ ∷ rest) _ _ = omega
+
+-- ---- The next byte
+
+pub nothing-after : (text rest : List ℕ) (i : ℕ) → i ≤ length text → length text - i < 2 → rest ≡ drop i text
+    → none ≡ after_percent rest
+nothing-after text rest i fits short is = go rest (omega (ap length is, length-drop i text, fits, short))
+  where
+    go : (rest : List ℕ) → length rest < 2 → none ≡ after_percent rest
+    go [] _ = refl
+    go (_ ∷ []) _ = refl
+    go (_ ∷ _ ∷ _) long = absurd omega
+
+two-after : (text : List ℕ) (i high low : ℕ) → get_elem? text i ≡ some high → get_elem? text (i + 1) ≡ some low
+    → drop i text ≡ high ∷ low ∷ drop (i + 2) text
+two-after text i high low at at' =
+    let next : i + 1 + 1 ≡ i + 2 = omega in
+    drop_next text i at ∙ ap (λ it. high ∷ it) (drop_next text (i + 1) at' ∙ ap (λ n. low ∷ drop n text) next)
+
+pub digits-after : (text : List ℕ) (i high low v v' : ℕ)
+    → get_elem? text i ≡ some high
+    → get_elem? text (i + 1) ≡ some low
+    → v ≡ value high
+    → v' ≡ value low
+    → v ≤ 15
+    → v' ≤ 15
+    → some (bit_or (v * 2 ^ 4 % 2 ^ 8) v') ≡ after_percent (drop i text)
+digits-after text i high low v v' at at' is is' small small' =
+    let fits : v * 2 ^ 4 % 2 ^ 8 ≡ v * 2 ^ 4 = omega in
+    let one : ltb (value high) 16 ≡ true = grind only (is, small) in
+    let two : ltb (value low) 16 ≡ true = grind only (is', small') in
+    ap some
+      (ap (λ n. bit_or n v') fits
+        ∙ mul-two-pow-bit_or 4 v v' (omega small')
+        ∙ (λ j. is j * 16 + is' j))
+    ∙ sym
+      (ap after_percent (two-after text i high low at at')
+        ∙ (λ j. cond (one j && two j) (some (value high * 16 + value low)) none))
+
+pub others-after : (text : List ℕ) (i high low v v' : ℕ)
+    → get_elem? text i ≡ some high
+    → get_elem? text (i + 1) ≡ some low
+    → v ≡ value high
+    → v' ≡ value low
+    → (15 < v) ⊎ (15 < v')
+    → none ≡ after_percent (drop i text)
+others-after text i high low v v' at at' is is' large =
+    sym (ap after_percent (two-after text i high low at at') ∙ go large)
+  where
+    neither : (a b : Bool) → (a ≡ false) ⊎ (b ≡ false) → (a && b) ≡ false
+    neither false _ _ = refl
+    neither true false _ = refl
+    neither true true (inl clash) = absurd (cc only clash)
+    neither true true (inr clash) = absurd (cc only clash)
+    go : (15 < v) ⊎ (15 < v')
+        → cond (ltb (value high) 16 && ltb (value low) 16) (some (value high * 16 + value low)) none ≡ none
+    go large =
+        ap (λ b. cond b (some (value high * 16 + value low)) none)
+          (neither (ltb (value high) 16) (ltb (value low) 16)
+            (elim large [ inl it ↦ inl (grind only (it, is)) | inr it ↦ inr (grind only (it, is')) ]))
+
+next-percent : (rest : List ℕ)
+    → next_byte (37 ∷ rest)
+      ≡ elim (after_percent rest) [ none ↦ some (37, rest) | some byte ↦ some (byte, drop 2 rest) ]
+next-percent [] = refl
+next-percent (_ ∷ []) = refl
+next-percent (high ∷ low ∷ rest) = go (ltb (value high) 16 && ltb (value low) 16)
+  where
+    go : (b : Bool)
+        → ◌≡◌ {A = Option (ℕ × List ℕ)}
+          (cond b (some (value high * 16 + value low, rest)) (some (37, high ∷ low ∷ rest)))
+          (elim (cond b (some (value high * 16 + value low)) none) [
+            | none ↦ some (37, high ∷ low ∷ rest)
+            | some byte ↦ some (byte, rest)
+          ])
+    go true = refl
+    go false = refl
+
+-- ---- A run without `%`
+
+decode-run : (text : List ℕ) → decode text ≡ take (run is_percent text) text ++ decode (drop (run is_percent text) text)
+decode-run [] = refl
+decode-run (c ∷ rest) = go (is_percent c) refl (decode-run rest)
+  where
+    go : (b : Bool) → is_percent c ≡ b
+        → decode rest ≡ take (run is_percent rest) rest ++ decode (drop (run is_percent rest) rest)
+        → decode (c ∷ rest)
+          ≡ take (cond b 0 (suc (run is_percent rest))) (c ∷ rest)
+            ++ decode (drop (cond b 0 (suc (run is_percent rest))) (c ∷ rest))
+    go true _ _ = refl
+    go false other next = decode-other c rest other ∙ ap (λ it. c ∷ it) next
+
+has_escape-run : (text : List ℕ) → has_escape text ≡ has_escape (drop (run is_percent text) text)
+has_escape-run [] = refl
+has_escape-run (c ∷ rest) = go (is_percent c) refl (has_escape-run rest)
+  where
+    go : (b : Bool) → is_percent c ≡ b → has_escape rest ≡ has_escape (drop (run is_percent rest) rest)
+        → has_escape (c ∷ rest) ≡ has_escape (drop (cond b 0 (suc (run is_percent rest))) (c ∷ rest))
+    go true _ _ = refl
+    go false other next = has_escape-other c rest other ∙ next
+
+-- ---- The loops
+
+mod _ (text : List ℕ) where
+  abbrev pub Decoded : (done : List ℕ) (i : ℕ) → Type 0
+  Decoded done i = (i ≤ length text) × (decode text ≡ done ++ decode (drop i text))
+
+  -- While nothing has been decoded
+  abbrev pub Searched : (i : ℕ) → Type 0
+  Searched i = (has_escape text ≡ has_escape (drop i text)) × Decoded (take i text) i
+
+  mod _ (i stop : ℕ) (is_stop : stop ≡ i + run is_percent (drop i text)) where
+    pub stop-fits : i ≤ length text → (i ≤ stop) × (stop ≤ length text)
+    stop-fits fits =
+        (omega only is_stop, omega only (is_stop, run-fits is_percent (drop i text), length-drop i text, fits))
+
+    pub run-decoded : (done piece : List ℕ) → piece ≡ drop i (take stop text) → Decoded done i
+        → Decoded (done ++ piece) stop
+    run-decoded done piece is_piece so_far =
+        let is_run : piece ≡ take (run is_percent (drop i text)) (drop i text) =
+          cut_out text piece i stop (run is_percent (drop i text)) is_piece is_stop in
+          ((stop-fits so_far.0).1,
+          so_far.1
+          ∙ ap (λ it. done ++ it)
+              (decode-run (drop i text)
+                ∙ (λ j. (sym is_run) j
+                  ++ decode
+                    ((drop-drop (run is_percent (drop i text)) i text ∙ ap (λ n. drop n text) (sym is_stop)) j)))
+          ∙ sym (append_assoc done piece (decode (drop stop text))))
+
+    pub run-searched : Searched i → Searched stop
+    run-searched so_far =
+        let whole : i + (stop - i) ≡ stop = omega only is_stop in
+        let more : Decoded (take i text ++ drop i (take stop text)) stop =
+          run-decoded (take i text) (drop i (take stop text)) refl so_far.1 in
+          (so_far.0
+          ∙ has_escape-run (drop i text)
+          ∙ ap has_escape (drop-drop (run is_percent (drop i text)) i text ∙ ap (λ n. drop n text) (sym is_stop)),
+          (more.0,
+          more.1
+          ∙ ap (λ it. it ++ decode (drop stop text))
+              (ap (λ it. take i text ++ it) (drop-take i stop text)
+                ∙ sym (take-add i (stop - i) text)
+                ∙ ap (λ n. take n text) whole)))
+
+    -- A run ends at a `%` if the text goes on.
+    pub percent-here : i ≤ length text → stop < length text → drop stop text ≡ 37 ∷ drop (stop + 1) text
+    percent-here fits more =
+        let it : (x : ℕ) × (get_elem? text stop ≡ some x) × (is_percent x ≡ true) =
+          run-stops is_percent text i stop is_stop fits more in
+        let same : it.0 ≡ 37 = grind only (it.2) in
+        drop_next text stop it.1 ∙ ap (λ c. c ∷ drop (stop + 1) text) same
+
+  mod _ (i : ℕ) (here : drop i text ≡ 37 ∷ drop (i + 1) text) (after : Option ℕ)
+      (is_after : after ≡ after_percent (drop (i + 1) text)) where
+    pub escape-decoded : (done : List ℕ) (byte next : ℕ) → after ≡ some byte → next ≡ i + 3 → Decoded done i
+        → Decoded (done ++ [ byte ]) next
+    escape-decoded done byte next found is_next so_far =
+        let long : 2 ≤ length (drop (i + 1) text) = is_long (drop (i + 1) text) byte (sym is_after ∙ found) in
+        let place : i + 1 + 2 ≡ next = omega only is_next in
+          (omega only (is_next, long, length-drop (i + 1) text),
+          so_far.1
+          ∙ ap (λ it. done ++ it)
+              (ap decode here
+                ∙ decode-percent (drop (i + 1) text)
+                ∙ ap
+                    (λ it.
+                      elim it [
+                        | none ↦ 37 ∷ decode (drop (i + 1) text)
+                        | some byte ↦ byte ∷ decode (drop 2 (drop (i + 1) text))
+                      ]) (sym is_after ∙ found)
+                ∙ ap (λ it. byte ∷ decode it) (drop-drop 2 (i + 1) text ∙ ap (λ n. drop n text) place))
+          ∙ sym (append_assoc done [ byte ] (decode (drop next text))))
+
+    pub percent-decoded : (done : List ℕ) (next : ℕ) → after ≡ none → next ≡ i + 1 → i < length text → Decoded done i
+        → Decoded (done ++ [ 37 ]) next
+    percent-decoded done next missed is_next below so_far = (
+        omega only (is_next, below),
+        so_far.1
+        ∙ ap (λ it. done ++ it)
+            (ap decode here
+              ∙ decode-percent (drop (i + 1) text)
+              ∙ ap
+                  (λ it.
+                    elim it [
+                      | none ↦ 37 ∷ decode (drop (i + 1) text)
+                      | some byte ↦ byte ∷ decode (drop 2 (drop (i + 1) text))
+                    ]) (sym is_after ∙ missed)
+              ∙ ap (λ n. 37 ∷ decode (drop n text)) (sym is_next))
+        ∙ sym (append_assoc done [ 37 ] (decode (drop next text))),
+      )
+
+    pub percent-searched : (next : ℕ) → after ≡ none → next ≡ i + 1 → i < length text → Searched i → Searched next
+    percent-searched next missed is_next below so_far =
+        let more : Decoded (take i text ++ [ 37 ]) next =
+          percent-decoded (take i text) next missed is_next below so_far.1 in
+        let longer : take next text ≡ take i text ++ [ 37 ] =
+          ap (λ n. take n text) is_next ∙ take-add i 1 text ∙ ap (λ it. take i text ++ take 1 it) here in
+          (so_far.0
+          ∙ ap has_escape here
+          ∙ has_escape-percent (drop (i + 1) text)
+          ∙ ap
+              (λ it. elim it [ none ↦ has_escape (drop (i + 1) text) | some _ ↦ true ])
+              (sym is_after ∙ missed)
+          ∙ ap (λ n. has_escape (drop n text)) (sym is_next),
+          (more.0, more.1 ∙ ap (λ it. it ++ decode (drop next text)) (sym longer)))
+
+    pub one-found : (byte : ℕ) → after ≡ some byte → Searched i → has_escape text ≡ true
+    one-found byte found so_far =
+        so_far.0
+        ∙ ap has_escape here
+        ∙ has_escape-percent (drop (i + 1) text)
+        ∙ ap (λ it. elim it [ none ↦ has_escape (drop (i + 1) text) | some _ ↦ true ]) (sym is_after ∙ found)
+
+  pub starts : Searched 0
+  starts = (refl, (omega, refl))
+
+  pub none-found : (i : ℕ) → length text ≤ i → Searched i → has_escape text ≡ false
+  none-found i done so_far = so_far.0 ∙ ap has_escape (drop_of_length-le text done)
+
+  pub all-decoded : (done : List ℕ) (i : ℕ) → length text ≤ i → Decoded done i → decode text ≡ done
+  all-decoded done i at_end so_far =
+      so_far.1 ∙ ap (λ it. done ++ decode it) (drop_of_length-le text at_end) ∙ append-nil done

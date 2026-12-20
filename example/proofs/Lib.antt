@@ -1,0 +1,31 @@
+-- Copyright 2026 The percent-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.example.crate.needs use component-returns-goal
+from Rattle.percent_encoding.specs use contains, decode, encode
+from Rattle.percent_encoding.specs.Lemmas use are-bytes, cow-contents, decode-encode
+from native.Bits use test_bit
+from std.Bool use true
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+pub component-returns {𝓁} : component-returns-goal {𝓁}
+unfolding contains test_bit
+component-returns known =
+    let rows = known.percent_encode.result.ascii_set.now.rows in
+    let bytes = known.deref.result.now in
+    let is_decoded : bytes ≡ decode known.args.text.now =
+      known.deref.ensures.value
+      ∙ cow-contents _ _ known.into-bytes.result known.into-bytes.ensures.value
+      ∙ ap (λ it. decode it.now) known.percent_decode.ensures.value
+      ∙ ap decode known.as_bytes.ensures.same in
+    let has_percent : contains rows 37 ≡ true =
+      ap (λ it. contains it.ascii_set.now.rows 37) known.percent_encode.ensures.value in
+    ap decode (known.to_string.ensures.value ∙ ap (λ it. encode rows it.bytes.now) known.percent_encode.ensures.value)
+    ∙ decode-encode rows bytes has_percent (are-bytes bytes known.deref.range-items)
+    ∙ is_decoded

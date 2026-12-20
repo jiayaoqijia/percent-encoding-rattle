@@ -1,0 +1,210 @@
+-- Copyright 2026 The percent-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What has been encoded so far, and what is left.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Characters use utf8_of_ascii
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.percent_encoding.crate.proofs.Runs use cut_out, run-fits, run-stops
+from Rattle.percent_encoding.specs use decode, encode, escape, has_escape, is_encoded, is_one_piece, piece_length, run
+from Rattle.percent_encoding.specs.Lemmas use
+    AreBytes, Each, decode-none, digit-ascii, encode-append, encode-same, encode-utf8, is_ascii
+from Rattle.std.specs.Fmt use Formatter, exactly
+from Rattle.std.specs.Lemmas.Fmt use HasShown
+from RattleOwnership.References use RefValue
+from native.List use drop, get_elem?, length, length-drop, take, take-add, take-append-drop, take_of_length-le
+from std.Bool use Bool, cond, false, true
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub escape-utf8 : (byte : ℕ) (text : List ℕ) → byte < 256 → text ≡ escape byte → IsUtf8 text
+escape-utf8 byte text small is =
+    subst IsUtf8 (sym is)
+      (utf8_of_ascii (escape byte)
+        (is_ascii (escape byte)
+          (omega, (digit-ascii (byte / 16) (omega small), (digit-ascii (byte % 16) omega, tt)))))
+
+-- The bytes of a run stay as they are.
+pub run-same : (stops : ℕ → Bool) (list : List ℕ) → Each (λ x. stops x ≡ false) (take (run stops list) list)
+run-same stops [] = tt
+run-same stops (x ∷ rest) = go (stops x) refl (run-same stops rest)
+  where
+    go : (b : Bool) → stops x ≡ b → Each (λ x. stops x ≡ false) (take (run stops rest) rest)
+        → Each (λ x. stops x ≡ false) (take (cond b 0 (suc (run stops rest))) (x ∷ rest))
+    go true _ _ = tt
+    go false is others = (is, others)
+
+-- ---- The next piece
+
+mod _ (rows : List ℕ) where
+  pub run-encoded : (bytes : List ℕ) (n : ℕ) → n ≡ run (is_encoded rows) bytes
+      → encode rows (take n bytes) ≡ take n bytes
+  run-encoded bytes n is =
+      ap (λ n. encode rows (take n bytes)) is
+      ∙ encode-same rows (take (run (is_encoded rows) bytes) bytes) (run-same (is_encoded rows) bytes)
+      ∙ ap (λ n. take n bytes) (sym is)
+
+  pub run-utf8 : (bytes piece : List ℕ) (n : ℕ) → n ≡ 0 + run (is_encoded rows) (drop 0 bytes) → piece ≡ take n bytes
+      → AreBytes piece
+      → IsUtf8 piece
+  run-utf8 bytes piece n is is_piece fine =
+      let same : encode rows piece ≡ piece =
+        ap (encode rows) is_piece ∙ run-encoded bytes n (is ∙ omega) ∙ sym is_piece in
+      subst IsUtf8 same (encode-utf8 rows piece fine)
+
+  pub run-piece : (bytes : List ℕ) (n : ℕ) → n ≡ 0 + run (is_encoded rows) (drop 0 bytes) → n ≢ 0
+      → piece_length rows bytes ≡ n
+  run-piece [] n is not_zero = absurd (not_zero (is ∙ omega))
+  run-piece (byte ∷ rest) n is not_zero = go (is_encoded rows byte) is
+    where
+      go : (b : Bool) → n ≡ 0 + cond b 0 (suc (run (is_encoded rows) rest))
+          → cond b 1 (suc (run (is_encoded rows) rest)) ≡ n
+      go true zero_is = absurd (not_zero (zero_is ∙ omega))
+      go false is = omega only is
+
+  -- A piece and the rest are the whole.
+  pub piece-joins : (bytes piece rest : List ℕ) (n : ℕ) → piece ≡ encode rows (take n bytes) → rest ≡ drop n bytes
+      → encode rows bytes ≡ piece ++ encode rows rest
+  piece-joins bytes piece rest n is_piece is_rest =
+      ap (encode rows) (sym (take-append-drop n bytes))
+      ∙ encode-append rows (take n bytes) (drop n bytes)
+      ∙ (λ j. (sym is_piece) j ++ encode rows ((sym is_rest) j))
+
+  pub last-piece : (bytes piece rest : List ℕ) → piece ≡ encode rows (take (piece_length rows bytes) bytes)
+      → rest ≡ drop (piece_length rows bytes) bytes
+      → length rest ≡ 0
+      → (is_one_piece rows bytes ≡ true) × (piece ≡ encode rows bytes)
+  last-piece bytes piece rest is_piece is_rest empty =
+      let n = piece_length rows bytes in
+      let long : length bytes ≤ n = omega only (ap length is_rest, length-drop n bytes, empty) in
+      let same : n ≡ length bytes = omega only (long, piece-fits bytes) in
+        (grind only same, is_piece ∙ ap (encode rows) (take_of_length-le bytes long))
+    where
+      piece-fits : (bytes : List ℕ) → piece_length rows bytes ≤ length bytes
+      piece-fits [] = omega
+      piece-fits (byte ∷ rest) = go (is_encoded rows byte)
+        where
+          go : (b : Bool) → cond b 1 (suc (run (is_encoded rows) rest)) ≤ suc (length rest)
+          go true = omega
+          go false = omega only (run-fits (is_encoded rows) rest)
+
+  -- The loop
+  mod _ (bytes : List ℕ) where
+    abbrev pub Encoded : (text : List ℕ) (i : ℕ) → Type 0
+    Encoded text i = (i ≤ length bytes) × (text ≡ encode rows (take i bytes))
+
+    pub run-added : (text piece : List ℕ) (i stop : ℕ) → stop ≡ i + run (is_encoded rows) (drop i bytes)
+        → stop ≤ length bytes
+        → piece ≡ drop i (take stop bytes)
+        → Encoded text i
+        → Encoded (text ++ piece) stop
+    run-added text piece i stop is_stop fits is_piece so_far =
+        let n = run (is_encoded rows) (drop i bytes) in
+        let is_run : piece ≡ take n (drop i bytes) = cut_out bytes piece i stop n is_piece is_stop in
+          (fits,
+          (λ j. so_far.1 j ++ (is_run ∙ sym (run-encoded (drop i bytes) n refl)) j)
+          ∙ sym (encode-append rows (take i bytes) (take n (drop i bytes)))
+          ∙ ap (encode rows) (sym (take-add i n bytes) ∙ ap (λ k. take k bytes) (sym is_stop)))
+
+    pub escape-added : (text piece : List ℕ) (i stop byte next : ℕ) → stop ≡ i + run (is_encoded rows) (drop i bytes)
+        → i ≤ length bytes
+        → stop < length bytes
+        → get_elem? bytes stop ≡ some byte
+        → piece ≡ escape byte
+        → next ≡ stop + 1
+        → Encoded text stop
+        → Encoded (text ++ piece) next
+    escape-added text piece i stop byte next is_stop fits below at is_piece is_next so_far =
+        let it : (x : ℕ) × (get_elem? bytes stop ≡ some x) × (is_encoded rows x ≡ true) =
+          run-stops (is_encoded rows) bytes i stop is_stop fits below in
+        let same : it.0 ≡ byte = cc only (it.1, at) in
+        let encoded : is_encoded rows byte ≡ true = ap (is_encoded rows) (sym same) ∙ it.2 in
+        let one : encode rows [ byte ] ≡ escape byte = ap (λ b. cond b (escape byte) [ byte ] ++ []) encoded in
+          (omega only (is_next, below),
+          (λ j. so_far.1 j ++ (is_piece ∙ sym one) j)
+          ∙ sym (encode-append rows (take stop bytes) [ byte ])
+          ∙ ap (encode rows) (sym (take_next bytes stop at) ∙ ap (λ k. take k bytes) (sym is_next)))
+
+    pub all-added : (text : List ℕ) (i : ℕ) → length bytes ≤ i → Encoded text i → text ≡ encode rows bytes
+    all-added text i done so_far = so_far.1 ∙ ap (encode rows) (take_of_length-le bytes done)
+
+    pub all-utf8 : (text : List ℕ) (i : ℕ) → length bytes ≤ i → AreBytes bytes → Encoded text i → IsUtf8 text
+    all-utf8 text i done fine so_far =
+        subst IsUtf8 (sym (all-added text i done so_far)) (encode-utf8 rows bytes fine)
+
+-- ---- What `fmt` has written
+
+pub piece-shown : (whole rows rest front piece others : List ℕ) (n : ℕ) → piece ≡ encode rows (take n rest)
+    → others ≡ drop n rest
+    → front ++ encode rows rest ≡ whole
+    → (front ++ piece) ++ encode rows others ≡ whole
+piece-shown whole rows rest front piece others n is_piece is_others so_far =
+    append_assoc front piece (encode rows others)
+    ∙ ap (λ it. front ++ it) (sym (piece-joins rows rest piece others n is_piece is_others))
+    ∙ so_far
+
+pub all-shown : {start now : Formatter (List ℕ)} (whole rows rest : List ℕ) → rest ≡ []
+    → HasShown (λ done. done ++ encode rows rest ≡ whole) start now
+    → HasShown (exactly whole) start now
+all-shown {start} {now} whole rows rest empty shown = record {
+  lends = shown.lends;
+  adds = λ plain.
+    let (still, front, fits, is) = shown.adds plain in
+    let all : front ≡ whole =
+      sym (append-nil front) ∙ ap (λ it. front ++ encode rows it) (sym empty) ∙ fits in
+    (still, front, all, is);
+}
+
+-- ---- Results of the two helpers
+
+-- What `next_piece` gives
+abbrev pub IsNextPiece : (rows bytes : List ℕ) → Option (RefValue (List ℕ) × RefValue (List ℕ)) → Type 0
+IsNextPiece rows bytes none = bytes ≡ []
+IsNextPiece rows bytes (some it) =
+    (bytes ≢ [])
+    × (it.0.now ≡ encode rows (take (piece_length rows bytes) bytes))
+    × (it.1.now ≡ drop (piece_length rows bytes) bytes)
+
+pub next-some : (rows bytes : List ℕ) (it : RefValue (List ℕ) × RefValue (List ℕ))
+    (result : Option (RefValue (List ℕ) × RefValue (List ℕ)))
+    → result ≡ some it
+    → IsNextPiece rows bytes result
+    → IsNextPiece rows bytes (some it)
+next-some rows bytes it result is next = subst (IsNextPiece rows bytes) is next
+
+pub next-none : (rows bytes : List ℕ) (result : Option (RefValue (List ℕ) × RefValue (List ℕ)))
+    → result ≡ none
+    → IsNextPiece rows bytes result
+    → bytes ≡ []
+next-none rows bytes result is next = subst (IsNextPiece rows bytes) is next
+
+-- What `if_any` gives
+abbrev pub IsDecoded : (text : List ℕ) → Option (List ℕ) → Type 0
+IsDecoded text none = (has_escape text ≡ false) × (text ≡ decode text)
+IsDecoded text (some bytes) = (has_escape text ≡ true) × (bytes ≡ decode text)
+
+pub text-cow : (text : List ℕ) (decoded : Option (List ℕ))
+    → decoded ≡ cond (has_escape text) (some (decode text)) none
+    → IsDecoded text decoded
+text-cow text decoded is = go (has_escape text) refl decoded is
+  where
+    go : (b : Bool) → has_escape text ≡ b → (decoded : Option (List ℕ))
+        → decoded ≡ cond b (some (decode text)) none
+        → IsDecoded text decoded
+    go true some_are (some bytes) same = (some_are, cc only same)
+    go true _ none clash = absurd (cc only clash)
+    go false none_are none _ = (none_are, sym (decode-none text none_are))
+    go false _ (some _) clash = absurd (cc only clash)
+
+pub some-decoded : (text : List ℕ) (result : Option (List ℕ)) (bytes : List ℕ) → result ≡ some bytes
+    → IsDecoded text result
+    → IsDecoded text (some bytes)
+some-decoded text result bytes is it = subst (IsDecoded text) is it
+
+pub none-decoded : (text : List ℕ) (result : Option (List ℕ)) → result ≡ none → IsDecoded text result
+    → IsDecoded text none
+none-decoded text result is it = subst (IsDecoded text) is it

@@ -1,0 +1,103 @@
+// Copyright 2026 The percent-encoding-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Reading a `%` and two digits as one byte.
+
+use crate::scan::{self, Percent};
+
+/// What each character stands for as a digit, or 16 if it isn't one.
+const VALUES: [u8; 256] = [
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+     0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 16, 16, 16, 16, 16, 16,
+    16, 10, 11, 12, 13, 14, 15, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 10, 11, 12, 13, 14, 15, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+];
+
+#[inline(always)]
+fn value(c: u8) -> u8
+    ensures { result ≡ specs.value c }
+{
+    VALUES[c as usize]
+}
+
+/// The byte that the two characters from `i` on stand for, if they are digits.
+#[inline(always)]
+fn after_percent(text: &[u8], i: usize) -> Option<u8>
+    requires { i ≤ length text.now }
+    ensures { result ≡ specs.after_percent (drop i text.now) }
+{
+    if text.len() - i < 2 {
+        return None;
+    }
+    let (high, low) = (value(text[i]), value(text[i + 1]));
+    if high > 15 || low > 15 {
+        return None;
+    }
+    Some(high << 4 | low)
+}
+
+/// The next byte, and the text after it.
+#[inline]
+pub(crate) fn next_byte(text: &[u8]) -> Option<(u8, &[u8])>
+    ensures { specs.IsNext (specs.next_byte text.now) result }
+{
+    if text.is_empty() {
+        return None;
+    }
+    if text[0] == b'%' {
+        if let Some(byte) = after_percent(text, 1) {
+            return Some((byte, text.split_at(3).1));
+        }
+    }
+    Some((text[0], text.split_at(1).1))
+}
+
+/// The bytes, unless they are those of the text.
+pub(crate) fn if_any(text: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ cond (specs.has_escape text.now) (Some (specs.decode text.now)) None }
+{
+    // The first place where something is decoded
+    let mut i = 0;
+    'search: loop {
+        i = scan::run(Percent, text, i);
+        if i == text.len() {
+            return None;
+        }
+        if let Some(_) = after_percent(text, i + 1) {
+            break;
+        }
+        i += 1;
+    }
+    let mut bytes: Vec<u8> = Vec::with_capacity(text.len());
+    bytes.extend_from_slice(&text[..i]);
+    'pieces: while i < text.len() {
+        let stop = scan::run(Percent, text, i);
+        bytes.extend_from_slice(&text[i..stop]);
+        i = stop;
+        if i < text.len() {
+            match after_percent(text, i + 1) {
+                Some(byte) => {
+                    bytes.push(byte);
+                    i += 3;
+                }
+                None => {
+                    bytes.push(b'%');
+                    i += 1;
+                }
+            }
+        }
+    }
+    Some(bytes)
+}

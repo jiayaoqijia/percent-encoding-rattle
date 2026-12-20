@@ -1,0 +1,179 @@
+// Copyright 2026 The percent-encoding-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Percent-encoding as in URLs, with the interface of the Rust crate `percent-encoding`.
+//!
+//! `specs/Text.antt` says what the encoding of some bytes is, for a set of those to encode, and what a text decodes to.
+//! The contracts say that each function here gives exactly that, and `specs/Lemmas.antt` has what follows for callers.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod ascii_set;
+mod decode;
+mod encode;
+mod scan;
+
+pub use ascii_set::{AsciiSet, CONTROLS, NON_ALPHANUMERIC};
+pub use encode::percent_encode_byte;
+use std::borrow::{Cow, CowSlice, CowStr};
+use std::fmt;
+use std::str::Utf8Error;
+
+// ---- Encoding
+
+/// The bytes with each one encoded that is in the set or isn't ASCII.
+///
+/// The result gives the text in pieces, or as a whole by `to_string` or as a `Cow`.
+#[inline]
+pub fn percent_encode<'a>(input: &'a [u8], ascii_set: &'static AsciiSet) -> PercentEncode<'a>
+    ensures { result ≡ record { bytes = input; ascii_set = ascii_set } }
+{
+    PercentEncode { bytes: input, ascii_set }
+}
+
+/// The same for the bytes of a text.
+#[inline]
+pub fn utf8_percent_encode<'a>(input: &'a str, ascii_set: &'static AsciiSet) -> PercentEncode<'a>
+    ensures { (result.bytes.now ≡ input.now) × (result.ascii_set ≡ ascii_set) }
+{
+    percent_encode(input.as_bytes(), ascii_set)
+}
+
+/// What is left to encode. As an iterator it gives a byte's three characters, or else as many bytes as stay the same.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct PercentEncode<'a> {
+    bytes: &'a [u8],
+    ascii_set: &'static AsciiSet,
+}
+
+impl<'a> Iterator for PercentEncode<'a> {
+    type Item = &'a str;
+
+    ghost next_gives = { specs.iter.Lifted specs.YieldsPiece };
+    ghost remaining = { specs.pieces_left };
+
+    fn next(&mut self) -> Option<&'a str> {
+        let (piece, rest) = encode::next_piece(self.bytes, self.ascii_set)?;
+        self.bytes = rest;
+        Some(piece)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.bytes.is_empty() { (0, Some(0)) } else { (1, Some(self.bytes.len())) }
+    }
+}
+
+impl fmt::Display for PercentEncode<'_> {
+    ghost shows = { λ it. Some (specs.fmt.exactly (specs.encode it.ascii_set.now.rows it.bytes.now)) };
+
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut rest = self.bytes;
+        'pieces: while let Some((piece, others)) = encode::next_piece(rest, self.ascii_set) {
+            f.write_str(piece)?;
+            rest = others;
+        }
+        Ok(())
+    }
+}
+
+/// It borrows if there is only one piece, so also if nothing is encoded.
+impl<'a> From<PercentEncode<'a>> for CowStr<'a> {
+    ghost from_gives = {
+        λ it. specs.IsCow (specs.is_one_piece it.ascii_set.now.rows it.bytes.now)
+            (specs.encode it.ascii_set.now.rows it.bytes.now)
+    };
+
+    fn from(it: PercentEncode<'a>) -> CowStr<'a> {
+        let Some((piece, rest)) = encode::next_piece(it.bytes, it.ascii_set) else {
+            return Cow::Borrowed("");
+        };
+        if rest.is_empty() {
+            return Cow::Borrowed(piece);
+        }
+        Cow::Owned(encode::to_string(it.bytes, it.ascii_set))
+    }
+}
+
+// ---- Decoding
+
+/// The bytes of a text, where `%` and two hexadecimal digits stand for one. Any other `%` stands for itself.
+#[inline]
+pub fn percent_decode(input: &[u8]) -> PercentDecode<'_>
+    ensures { result.bytes ≡ input }
+{
+    PercentDecode { bytes: input }
+}
+
+/// The same for a `str`.
+#[inline]
+pub fn percent_decode_str(input: &str) -> PercentDecode<'_>
+    ensures { result.bytes.now ≡ input.now }
+{
+    percent_decode(input.as_bytes())
+}
+
+/// What is left to decode. As an iterator it gives a byte at a time.
+#[derive(Clone, Debug, Drop)]
+pub struct PercentDecode<'a> {
+    bytes: &'a [u8],
+}
+
+impl Iterator for PercentDecode<'_> {
+    type Item = u8;
+
+    ghost next_gives = { specs.iter.Lifted specs.YieldsByte };
+    ghost remaining = { specs.bytes_left };
+
+    #[inline]
+    fn next(&mut self) -> Option<u8> {
+        let (byte, rest) = decode::next_byte(self.bytes)?;
+        self.bytes = rest;
+        Some(byte)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.bytes.len();
+        (len / 3 + (len % 3 != 0) as usize, Some(len))
+    }
+}
+
+/// It borrows if nothing is decoded.
+impl<'a> From<PercentDecode<'a>> for CowSlice<'a, u8> {
+    ghost from_gives = { λ it. specs.IsCow (specs.not (specs.has_escape it.bytes.now)) (specs.decode it.bytes.now) };
+
+    fn from(it: PercentDecode<'a>) -> CowSlice<'a, u8> {
+        match decode::if_any(it.bytes) {
+            Some(bytes) => Cow::Owned(bytes),
+            None => Cow::Borrowed(it.bytes),
+        }
+    }
+}
+
+impl<'a> PercentDecode<'a> {
+    /// The bytes as text, if they are valid UTF-8. It borrows if nothing is decoded.
+    pub fn decode_utf8(self) -> Result<CowStr<'a>, Utf8Error>
+        ensures {
+            elim result [
+              | Ok text ↦
+                specs.IsUtf8 (specs.decode self.bytes.now)
+                × specs.IsCow (specs.not (specs.has_escape self.bytes.now)) (specs.decode self.bytes.now) text
+              | Err error ↦
+                ¬ (specs.IsUtf8 (specs.decode self.bytes.now))
+                × specs.IsError (specs.decode self.bytes.now) error.valid_up_to error.error_len
+            ]
+        }
+    {
+        match decode::if_any(self.bytes) {
+            Some(bytes) => match std::str::from_utf8(bytes.as_slice()) {
+                Ok(_) => Ok(Cow::Owned(unsafe { String::from_utf8_unchecked(bytes) })),
+                Err(error) => Err(error),
+            },
+            None => match std::str::from_utf8(self.bytes) {
+                Ok(text) => Ok(Cow::Borrowed(text)),
+                Err(error) => Err(error),
+            },
+        }
+    }
+}

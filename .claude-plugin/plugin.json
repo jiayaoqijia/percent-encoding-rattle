@@ -1,0 +1,12 @@
+{
+  "name": "percent-encoding-rattle",
+  "version": "0.1.0",
+  "description": "Use percent-encoding-rattle, proved percent-encoding and decoding for Rattle: the exact text for any set of characters, and the exact bytes, also for a broken %.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/percent-encoding-rattle",
+  "repository": "https://github.com/jiayaoqijia/percent-encoding-rattle"
+}

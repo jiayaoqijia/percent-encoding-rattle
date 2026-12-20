@@ -1,0 +1,196 @@
+-- Copyright 2026 The percent-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The operations on sets, from rows of bits to members.
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.percent_encoding.specs use contains
+from native.Bits use
+    bit_not, test_bit, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or, test_bit-two-pow, test_bit_def
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length, set
+from std.Bool use Bool, and_comm, cond, false, not, or_comm, true, ◌&&◌, ◌||◌
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- One row
+
+pub row_is : (rows : List ℕ) (i v : ℕ) → i < length rows → get_elem? rows i ≡ some v → v ≡ get_or rows i 0
+row_is rows i v inside at =
+    let same : some (get_or rows i 0) ≡ some v = sym (get_elem?-eq-get_or rows 0 inside) ∙ at in
+    cc only same
+
+pub small_rows : (rows : List ℕ) → ((i v : ℕ) → get_elem? rows i ≡ some v → v < 2 ^ 8) → length rows ≡ 16
+    → (i : ℕ) → i < 16 → get_or rows i 0 < 2 ^ 8
+small_rows rows small size i below = small i (get_or rows i 0) (get_elem?-eq-get_or rows 0 (omega (size, below)))
+
+pub has : (rows : List ℕ) (byte row : ℕ)
+    → length rows ≡ 16
+    → get_elem? rows (byte % 16) ≡ some row
+    → eqb (row / 2 ^ (byte / 16) % 2) 1 ≡ contains rows byte
+unfolding contains
+has rows byte row size at =
+    sym (test_bit_def row (byte / 16))
+    ∙ ap (λ it. test_bit it (byte / 16)) (row_is rows (byte % 16) row (omega size) at)
+
+same_byte : (b byte : ℕ) → eqb b byte ≡ (eqb (b % 16) (byte % 16) && eqb (b / 16) (byte / 16))
+same_byte b byte =
+    let cases : (b ≡ byte) ⊎ (b < byte) ⊎ (byte < b) = omega in
+    grind
+
+shifted : (j : ℕ) → j < 8 → 1 * 2 ^ j % 2 ^ 8 ≡ 2 ^ j
+shifted zero _ = refl
+shifted (suc zero) _ = refl
+shifted (suc (suc zero)) _ = refl
+shifted (suc (suc (suc zero))) _ = refl
+shifted (suc (suc (suc (suc zero)))) _ = refl
+shifted (suc (suc (suc (suc (suc zero))))) _ = refl
+shifted (suc (suc (suc (suc (suc (suc zero)))))) _ = refl
+shifted (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = refl
+shifted (suc (suc (suc (suc (suc (suc (suc (suc _)))))))) below = absurd omega
+
+small_power : (j : ℕ) → j < 8 → 2 ^ j < 2 ^ 8
+small_power j below = let it : 2 ^ j % 2 ^ 8 < 2 ^ 8 = omega in grind only (it, shifted j below)
+
+-- A row with another number in one place.
+replaced : (rows : List ℕ) (i v j : ℕ) → i < length rows
+    → get_or (set rows i v) j 0 ≡ cond (eqb j i) v (get_or rows j 0)
+replaced rows i v j inside = go (eqb j i) refl
+  where
+    go : (b : Bool) → eqb j i ≡ b → get_or (set rows i v) j 0 ≡ cond b v (get_or rows j 0)
+    go true is =
+        let same : j ≡ i = grind only is in
+        ap (λ n. get_or (set rows i v) n 0) same ∙ get_or-set_same rows i v 0 inside
+    go false is = get_or-set-ne rows i j v 0 (λ same. grind only (is, same))
+
+pub added : (rows : List ℕ) (byte row : ℕ)
+    → length rows ≡ 16
+    → byte < 128
+    → get_elem? rows (byte % 16) ≡ some row
+    → (b : ℕ) → b < 128
+    → contains (set rows (byte % 16) (bit_or row (1 * 2 ^ (byte / 16) % 2 ^ 8))) b ≡ (eqb b byte || contains rows b)
+unfolding contains
+added rows byte row size small at b _ =
+    ap (λ it. test_bit it (b / 16))
+      (replaced rows (byte % 16) (bit_or row (1 * 2 ^ (byte / 16) % 2 ^ 8)) (b % 16) (omega size))
+    ∙ go (eqb (b % 16) (byte % 16)) refl
+    ∙ ap (λ it. it || test_bit (get_or rows (b % 16) 0) (b / 16)) (sym (same_byte b byte))
+  where
+    go : (c : Bool) → eqb (b % 16) (byte % 16) ≡ c
+        → test_bit (cond c (bit_or row (1 * 2 ^ (byte / 16) % 2 ^ 8)) (get_or rows (b % 16) 0)) (b / 16)
+          ≡ ((c && eqb (b / 16) (byte / 16)) || test_bit (get_or rows (b % 16) 0) (b / 16))
+    go false _ = refl
+    go true is =
+        let same : byte % 16 ≡ b % 16 = grind only is in
+        let old : row ≡ get_or rows (b % 16) 0 =
+          row_is rows (byte % 16) row (omega size) at ∙ ap (λ n. get_or rows n 0) same in
+        test_bit-bit_or row (1 * 2 ^ (byte / 16) % 2 ^ 8) (b / 16)
+        ∙ (λ j. test_bit (old j) (b / 16) || test_bit (shifted (byte / 16) (omega small) j) (b / 16))
+        ∙ ap (λ it. test_bit (get_or rows (b % 16) 0) (b / 16) || it) (test_bit-two-pow (byte / 16) (b / 16))
+        ∙ or_comm (test_bit (get_or rows (b % 16) 0) (b / 16)) (eqb (b / 16) (byte / 16))
+
+-- ---- The other bits of a row
+
+flipped : (n i : ℕ) → n < 2 ^ 8 → i < 8 → test_bit (2 ^ 8 - 1 - n) i ≡ not (test_bit n i)
+unfolding bit_not
+flipped n i small below =
+    let same : n % 2 ^ 8 ≡ n = omega in
+    let here : ltb i 8 ≡ true = grind only below in
+    ap (λ it. test_bit (2 ^ 8 - 1 - it) i) (sym same)
+    ∙ test_bit-bit_not 8 n i
+    ∙ ap (λ it. it && not (test_bit n i)) here
+
+pub removed : (rows : List ℕ) (byte row : ℕ)
+    → length rows ≡ 16
+    → byte < 128
+    → get_elem? rows (byte % 16) ≡ some row
+    → (b : ℕ) → b < 128
+    → contains (set rows (byte % 16) (bit_and row (2 ^ 8 - 1 - 1 * 2 ^ (byte / 16) % 2 ^ 8))) b
+      ≡ (not (eqb b byte) && contains rows b)
+unfolding contains
+removed rows byte row size small at b below =
+    ap (λ it. test_bit it (b / 16))
+      (replaced rows (byte % 16) (bit_and row (2 ^ 8 - 1 - 1 * 2 ^ (byte / 16) % 2 ^ 8)) (b % 16) (omega size))
+    ∙ go (eqb (b % 16) (byte % 16)) refl
+    ∙ ap (λ it. not it && test_bit (get_or rows (b % 16) 0) (b / 16)) (sym (same_byte b byte))
+  where
+    go : (c : Bool) → eqb (b % 16) (byte % 16) ≡ c
+        → test_bit (cond c (bit_and row (2 ^ 8 - 1 - 1 * 2 ^ (byte / 16) % 2 ^ 8)) (get_or rows (b % 16) 0)) (b / 16)
+          ≡ (not (c && eqb (b / 16) (byte / 16)) && test_bit (get_or rows (b % 16) 0) (b / 16))
+    go false _ = refl
+    go true is =
+        let same : byte % 16 ≡ b % 16 = grind only is in
+        let old : row ≡ get_or rows (b % 16) 0 =
+          row_is rows (byte % 16) row (omega size) at ∙ ap (λ n. get_or rows n 0) same in
+        test_bit-bit_and row (2 ^ 8 - 1 - 1 * 2 ^ (byte / 16) % 2 ^ 8) (b / 16)
+        ∙ (λ j. test_bit (old j) (b / 16) && test_bit (2 ^ 8 - 1 - shifted (byte / 16) (omega small) j) (b / 16))
+        ∙ ap (λ it. test_bit (get_or rows (b % 16) 0) (b / 16) && it)
+            (flipped (2 ^ (byte / 16)) (b / 16) (small_power (byte / 16) (omega small)) (omega below)
+              ∙ ap not (test_bit-two-pow (byte / 16) (b / 16)))
+        ∙ and_comm (test_bit (get_or rows (b % 16) 0) (b / 16)) (not (eqb (b / 16) (byte / 16)))
+
+-- ---- All rows in turn
+
+-- The rows before `i` have their new number, and the others are still the old ones.
+abbrev pub Changed : (new : ℕ → ℕ) (old rows : List ℕ) (i : ℕ) → Type 0
+Changed new old rows i = (j : ℕ) → j < 16 → get_or rows j 0 ≡ cond (ltb j i) (new j) (get_or old j 0)
+
+pub unchanged : (new : ℕ → ℕ) (old : List ℕ) → Changed new old old 0
+unchanged new old j _ = let none : ltb j 0 ≡ false = grind in rw none refl
+
+-- The row that is about to change is the old one.
+pub still_old : (new : ℕ → ℕ) (old rows : List ℕ) (i : ℕ) → Changed new old rows i → i < 16
+    → get_or rows i 0 ≡ get_or old i 0
+still_old new old rows i so_far below =
+    let here : ltb i i ≡ false = grind in
+    so_far i below ∙ ap (λ b. cond b (new i) (get_or old i 0)) here
+
+pub one_more : (new : ℕ → ℕ) (old rows : List ℕ) (i next v : ℕ)
+    → next ≡ i + 1
+    → length rows ≡ 16
+    → i < 16
+    → Changed new old rows i
+    → v ≡ new i
+    → Changed new old (set rows i v) next
+one_more new old rows i next v is_next size below so_far is_new j inside =
+    replaced rows i v j (omega (size, below)) ∙ go (eqb j i) refl
+  where
+    go : (b : Bool) → eqb j i ≡ b → cond b v (get_or rows j 0) ≡ cond (ltb j next) (new j) (get_or old j 0)
+    go true is =
+        let same : j ≡ i = grind only is in
+        let before : ltb j next ≡ true = grind only (same, is_next) in
+        is_new ∙ ap new (sym same) ∙ ap (λ b. cond b (new j) (get_or old j 0)) (sym before)
+    go false is =
+        let same : ltb j i ≡ ltb j next = grind only (is, is_next) in
+        so_far j inside ∙ ap (λ b. cond b (new j) (get_or old j 0)) same
+
+all_changed : (new : ℕ → ℕ) (old rows : List ℕ) (i b : ℕ) → Changed new old rows i → 16 ≤ i
+    → get_or rows (b % 16) 0 ≡ new (b % 16)
+all_changed new old rows i b so_far done =
+    let before : ltb (b % 16) i ≡ true = grind only done in
+    so_far (b % 16) omega ∙ ap (λ c. cond c (new (b % 16)) (get_or old (b % 16) 0)) before
+
+abbrev pub united : (one other : List ℕ) → ℕ → ℕ
+united one other j = bit_or (get_or one j 0) (get_or other j 0)
+
+pub is_union : (one other rows : List ℕ) (i : ℕ) → Changed (united one other) one rows i → 16 ≤ i
+    → (b : ℕ) → b < 128 → contains rows b ≡ (contains one b || contains other b)
+unfolding contains
+is_union one other rows i so_far done b _ =
+    ap (λ it. test_bit it (b / 16)) (all_changed (united one other) one rows i b so_far done)
+    ∙ test_bit-bit_or (get_or one (b % 16) 0) (get_or other (b % 16) 0) (b / 16)
+
+abbrev pub inverted : List ℕ → ℕ → ℕ
+inverted old j = 2 ^ 8 - 1 - get_or old j 0
+
+pub is_complement : (old rows : List ℕ) (i : ℕ) → ((j : ℕ) → j < 16 → get_or old j 0 < 2 ^ 8)
+    → Changed (inverted old) old rows i
+    → 16 ≤ i
+    → (b : ℕ) → b < 128
+    → contains rows b ≡ not (contains old b)
+unfolding contains
+is_complement old rows i small so_far done b below =
+    ap (λ it. test_bit it (b / 16)) (all_changed (inverted old) old rows i b so_far done)
+    ∙ flipped (get_or old (b % 16) 0) (b / 16) (small (b % 16) omega) (omega below)

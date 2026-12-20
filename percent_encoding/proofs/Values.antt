@@ -1,0 +1,39 @@
+-- Copyright 2026 The percent-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The table of digits has the right entries. The proof checker computes each of them.
+from RattleGenerated.Prelude use ThisTarget
+mod Values {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.percent_encoding.crate.contracts {𝓁} use decode-VALUES-value
+from Rattle.percent_encoding.specs use value
+from native.Bool use eqb
+from native.List use get_elem?
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev matches : (c : ℕ) → List ℕ → Bool
+matches _ [] = true
+matches c (v ∷ rest) = eqb v (value c) && matches (suc c) rest
+
+found : (from at : ℕ) (list : List ℕ) (v : ℕ)
+    → matches from list ≡ true
+    → get_elem? list at ≡ some v
+    → v ≡ value (from + at)
+found _ _ [] _ _ e = absurd (cc only e)
+found from zero (v' ∷ rest) v fine e =
+    let same : from + zero ≡ from = omega in
+    rw same (grind_qf only (fine, e))
+found from (suc at) (v' ∷ rest) v fine e =
+    let next : from + suc at ≡ suc from + at = omega in
+    rw next (found (suc from) at rest v (grind_qf only fine) e)
+
+table : matches 0 decode-VALUES-value ≡ true
+unfolding value
+table = refl
+
+pub entry_is : (c v : ℕ) → get_elem? decode-VALUES-value c ≡ some v → v ≡ value c
+entry_is c v e = found 0 c decode-VALUES-value v table e ∙ ap value omega

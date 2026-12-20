@@ -1,0 +1,224 @@
+-- Copyright 2026 The percent-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What follows from the definitions, for callers.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Characters use utf8_of_ascii
+from Rattle.core.specs.Text.Str use IsAscii
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Traits.Iterator use Drains, Lifted
+from Rattle.percent_encoding.specs.Steps use IsCow, YieldsByte, YieldsPiece, joined, next_byte, piece_length
+from Rattle.percent_encoding.specs.Text use
+    contains, decode, digit, encode, escape, has_escape, is_encoded, is_escape, value
+from Rattle.percent_encoding.types use PercentDecode, PercentEncode
+from Rattle.std.specs use contents
+from Rattle.std.types use borrow-cow-Cow as Cow
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, length, take, take-append-drop
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, append_assoc, [], ◌++◌, ◌∷◌
+from std.Option use Option, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Every item is such a one.
+abbrev pub Each : (ℕ → Type 0) → List ℕ → Type 0
+Each _ [] = Unit
+Each Is (x ∷ rest) = Is x × Each Is rest
+
+-- Every number is a byte.
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes = Each (λ byte. byte < 256)
+
+-- From what Rattle knows of a `&[u8]`
+pub are-bytes : (list : List ℕ) → ((i byte : ℕ) → get_elem? list i ≡ some byte → byte < 256) → AreBytes list
+are-bytes [] _ = tt
+are-bytes (x ∷ list) each = (each 0 x refl, are-bytes list (λ i byte at. each (suc i) byte at))
+
+-- ---- Encoding
+
+-- The text of a whole is that of its parts.
+pub encode-append : (rows front back : List ℕ) → encode rows (front ++ back) ≡ encode rows front ++ encode rows back
+encode-append rows [] back = refl
+encode-append rows (byte ∷ front) back =
+    let here = cond (is_encoded rows byte) (escape byte) [ byte ] in
+    ap (λ rest. here ++ rest) (encode-append rows front back)
+    ∙ sym (append_assoc here (encode rows front) (encode rows back))
+
+-- Bytes that needn't be encoded stay as they are.
+pub encode-same : (rows bytes : List ℕ) → Each (λ byte. is_encoded rows byte ≡ false) bytes → encode rows bytes ≡ bytes
+encode-same rows [] _ = refl
+encode-same rows (byte ∷ rest) plain = rw (plain.0) (ap (λ it. byte ∷ it) (encode-same rows rest plain.1))
+
+pub digit-ascii : (v : ℕ) → v < 16 → digit v < 128
+unfolding digit
+digit-ascii v small = go (ltb v 10)
+  where
+    go : (b : Bool) → cond b (48 + v) (55 + v) < 128
+    go true = omega
+    go false = omega
+
+-- The result is ASCII, whatever the bytes are.
+pub encode-ascii : (rows bytes : List ℕ) → AreBytes bytes → Each (λ c. c < 128) (encode rows bytes)
+encode-ascii rows [] _ = tt
+encode-ascii rows (byte ∷ rest) fine = go (encode-ascii rows rest fine.1) (is_encoded rows byte) refl
+  where
+    go : Each (λ c. c < 128) (encode rows rest) → (b : Bool) → is_encoded rows byte ≡ b
+        → Each (λ c. c < 128) (cond b (escape byte) [ byte ] ++ encode rows rest)
+    go others true _ = (omega, (digit-ascii (byte / 16) (omega (fine.0)), (digit-ascii (byte % 16) omega, others)))
+    go others false plain = (small (leb 128 byte) refl plain, others)
+      where
+        small : (b : Bool) → leb 128 byte ≡ b → (b || contains rows byte) ≡ false → byte < 128
+        small true _ clash = absurd (cc only clash)
+        small false is _ = grind only is
+
+pub is_ascii : (text : List ℕ) → Each (λ c. c < 128) text → IsAscii text
+is_ascii [] _ i c below _ = absurd omega
+is_ascii (x ∷ rest) all zero c _ is = let same : x ≡ c = cc only is in omega (same, all.0)
+is_ascii (x ∷ rest) all (suc i) c below is = is_ascii rest all.1 i c omega is
+
+pub encode-utf8 : (rows bytes : List ℕ) → AreBytes bytes → IsUtf8 (encode rows bytes)
+encode-utf8 rows bytes fine =
+    utf8_of_ascii (encode rows bytes) (is_ascii (encode rows bytes) (encode-ascii rows bytes fine))
+
+pub length-encode : (rows bytes : List ℕ)
+    → (length bytes ≤ length (encode rows bytes)) × (length (encode rows bytes) ≤ 3 * length bytes)
+length-encode rows [] = (omega, omega)
+length-encode rows (byte ∷ rest) = go (is_encoded rows byte) (length-encode rows rest)
+  where
+    go : (b : Bool)
+        → (length rest ≤ length (encode rows rest)) × (length (encode rows rest) ≤ 3 * length rest)
+        → (suc (length rest) ≤ length (cond b (escape byte) [ byte ] ++ encode rows rest))
+          × (length (cond b (escape byte) [ byte ] ++ encode rows rest) ≤ 3 * suc (length rest))
+    go true (low, high) = (omega only low, omega only high)
+    go false (low, high) = (omega only low, omega only high)
+
+-- ---- Decoding
+
+pub value-digit : (v : ℕ) → v < 16 → value (digit v) ≡ v
+unfolding digit value
+value-digit v small = grind_qf
+
+both : (one byte : ℕ) (later rest : List ℕ)
+    → ◌≡◌ {A = Option (ℕ × List ℕ)} (some (one, later)) (some (byte, rest))
+    → one ∷ decode later ≡ byte ∷ decode rest
+both one byte later rest is =
+    let first : one ≡ byte = cc only is in
+    let second : later ≡ rest = cc only is in
+    λ j. first j ∷ decode (second j)
+
+-- `%` and the digits of a byte decode to it.
+pub decode-escape : (byte : ℕ) (rest : List ℕ) → byte < 256 → decode (escape byte ++ rest) ≡ byte ∷ decode rest
+decode-escape byte rest small =
+    let high : value (digit (byte / 16)) ≡ byte / 16 = value-digit (byte / 16) (omega small) in
+    let low : value (digit (byte % 16)) ≡ byte % 16 = value-digit (byte % 16) omega in
+    let fits : ltb (byte / 16) 16 ≡ true = grind only small in
+    let fits' : ltb (byte % 16) 16 ≡ true = grind only in
+    let whole : byte / 16 * 16 + byte % 16 ≡ byte = omega in
+    rw (high, low, fits, fits', whole) refl
+
+-- Any other character decodes to itself.
+pub decode-other : (c : ℕ) (rest : List ℕ) → eqb c 37 ≡ false → decode (c ∷ rest) ≡ c ∷ decode rest
+decode-other c [] _ = refl
+decode-other c (d ∷ []) _ = refl
+decode-other c (high ∷ low ∷ rest) other = rw other refl
+
+-- One step of the iterator
+pub decode-next : (text : List ℕ) (byte : ℕ) (rest : List ℕ)
+    → ◌≡◌ {A = Option (ℕ × List ℕ)} (next_byte text) (some (byte, rest))
+    → decode text ≡ byte ∷ decode rest
+decode-next [] _ _ clash = absurd (cc only clash)
+decode-next (c ∷ []) byte rest is = both c byte [] rest is
+decode-next (c ∷ d ∷ []) byte rest is = both c byte [ d ] rest is
+decode-next (c ∷ high ∷ low ∷ later) byte rest is = go (is_escape c high low) is
+  where
+    go : (b : Bool)
+        → ◌≡◌ {A = Option (ℕ × List ℕ)}
+          (cond b (some (value high * 16 + value low, later)) (some (c, high ∷ low ∷ later)))
+          (some (byte, rest))
+        → cond b ((value high * 16 + value low) ∷ decode later) (c ∷ decode (high ∷ low ∷ later)) ≡ byte ∷ decode rest
+    go true same = both (value high * 16 + value low) byte later rest same
+    go false same = both c byte (high ∷ low ∷ later) rest same
+
+-- So a text without `%` decodes to itself.
+pub decode-same : (text : List ℕ) → Each (λ c. eqb c 37 ≡ false) text → decode text ≡ text
+decode-same [] _ = refl
+decode-same (c ∷ rest) all = decode-other c rest all.0 ∙ ap (λ it. c ∷ it) (decode-same rest all.1)
+
+-- So does one where nothing is decoded.
+pub decode-none : (text : List ℕ) → has_escape text ≡ false → decode text ≡ text
+decode-none [] _ = refl
+decode-none (c ∷ []) _ = refl
+decode-none (c ∷ d ∷ []) _ = refl
+decode-none (c ∷ high ∷ low ∷ rest) none =
+    go (decode-none (high ∷ low ∷ rest)) (is_escape c high low) none
+  where
+    go : (has_escape (high ∷ low ∷ rest) ≡ false → decode (high ∷ low ∷ rest) ≡ high ∷ low ∷ rest)
+        → (b : Bool)
+        → (b || has_escape (high ∷ low ∷ rest)) ≡ false
+        → cond b ((value high * 16 + value low) ∷ decode rest) (c ∷ decode (high ∷ low ∷ rest))
+          ≡ c ∷ high ∷ low ∷ rest
+    go _ true clash = absurd (cc only clash)
+    go next false others = ap (λ it. c ∷ it) (next others)
+
+-- ---- Decoding undoes encoding if `%` is encoded
+
+-- `proofs/Examples.antt` has a text for which it doesn't, with a set that lacks `%`.
+pub decode-encode : (rows bytes : List ℕ) → contains rows 37 ≡ true → AreBytes bytes
+    → decode (encode rows bytes) ≡ bytes
+decode-encode rows [] _ _ = refl
+decode-encode rows (byte ∷ rest) percent fine =
+    go (decode-encode rows rest percent fine.1) (is_encoded rows byte) refl
+  where
+    second : (a b : Bool) → (a || b) ≡ false → b ≡ false
+    second true b clash = absurd (cc only clash)
+    second false b is = is
+    other : is_encoded rows byte ≡ false → (b : Bool) → eqb byte 37 ≡ b → b ≡ false
+    other _ false _ = refl
+    other plain true is =
+        let same : byte ≡ 37 = grind only is in
+        let in_set : contains rows byte ≡ true = ap (contains rows) same ∙ percent in
+        let clash : true ≡ false = sym in_set ∙ second (leb 128 byte) (contains rows byte) plain in
+        absurd (cc only clash)
+    go : decode (encode rows rest) ≡ rest → (b : Bool) → is_encoded rows byte ≡ b
+        → decode (cond b (escape byte) [ byte ] ++ encode rows rest) ≡ byte ∷ rest
+    go others true _ = decode-escape byte (encode rows rest) fine.0 ∙ ap (λ it. byte ∷ it) others
+    go others false plain =
+        decode-other byte (encode rows rest) (other plain (eqb byte 37) refl) ∙ ap (λ it. byte ∷ it) others
+
+-- So different bytes have different texts then.
+pub encode-injective : (rows one other : List ℕ) → contains rows 37 ≡ true → AreBytes one → AreBytes other
+    → encode rows one ≡ encode rows other
+    → one ≡ other
+encode-injective rows one other percent fine fine' same =
+    sym (decode-encode rows one percent fine) ∙ ap decode same ∙ decode-encode rows other percent fine'
+
+-- ---- Iterators and `Cow`s
+
+pub cow-contents : (borrows : Bool) (text : List ℕ) (cow : Cow (RefValue (List ℕ)) (List ℕ)) → IsCow borrows text cow
+    → contents cow ≡ text
+cow-contents _ _ (Cow.Borrowed _) is = is.1
+cow-contents _ _ (Cow.Owned _) is = is.1
+
+-- The bytes that `percent_decode` gives in turn are those of `decode`.
+pub bytes-in-turn {ℓ} : (it : PercentDecode) (bytes : List ℕ) → Drains (Lifted {ℓ} YieldsByte) it bytes
+    → bytes ≡ decode it.bytes.now
+bytes-in-turn it [] (_, step) = ap decode (sym step.lower.0)
+bytes-in-turn it (byte ∷ bytes) (next, step, others) =
+    ap (λ rest. byte ∷ rest) (bytes-in-turn next bytes others)
+    ∙ sym (decode-next it.bytes.now byte next.bytes.now step.lower)
+
+-- The pieces that `percent_encode` gives in turn make up its text.
+pub pieces-in-turn {ℓ} : (it : PercentEncode) (pieces : List (RefValue (List ℕ)))
+    → Drains (Lifted {ℓ} YieldsPiece) it pieces
+    → joined pieces ≡ encode it.ascii_set.now.rows it.bytes.now
+pieces-in-turn it [] (_, step) = ap (encode it.ascii_set.now.rows) (sym step.lower.0)
+pieces-in-turn it (piece ∷ pieces) (next, step, others) =
+    let rows = it.ascii_set.now.rows in
+    let bytes = it.bytes.now in
+    let n = piece_length rows bytes in
+    (λ j. step.lower.1 j ++ pieces-in-turn next pieces others j)
+    ∙ (λ j. encode rows (take n bytes) ++ encode (step.lower.3 j).now.rows (step.lower.2 j))
+    ∙ sym (encode-append rows (take n bytes) (drop n bytes))
+    ∙ ap (encode rows) (take-append-drop n bytes)

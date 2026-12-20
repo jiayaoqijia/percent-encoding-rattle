@@ -1,0 +1,165 @@
+-- Copyright 2026 The percent-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How far a run of bytes goes that don't stop it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, drop_next
+from Rattle.core.specs.Numbers.Simd use any, leading_unset
+from Rattle.core.specs.Traits.Clone use Appends, Equal
+from Rattle.percent_encoding.specs use run
+from native.List use
+    drop, drop-drop, drop-take, drop_of_length-le, get_elem?, length, length-drop, length-take_of_le, take,
+    take-append-drop
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, map, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Cutting out from `i` to `stop`, in either order
+pub cut_out : (bytes piece : List ℕ) (i stop n : ℕ) → piece ≡ drop i (take stop bytes) → stop ≡ i + n
+    → piece ≡ take n (drop i bytes)
+cut_out bytes piece i stop n is is_stop =
+    is ∙ drop-take i stop bytes ∙ ap (λ k. take k (drop i bytes)) (let it : stop - i ≡ n = omega only is_stop in it)
+
+-- What `extend_from_slice` says of bytes
+pub appended : {old piece new : List ℕ} → Appends Equal old piece new → new ≡ old ++ piece
+appended {old} {piece} (clones, same, is) = is ∙ ap (λ it. old ++ it) (equal_clones piece clones same)
+
+pub run-fits : (stops : ℕ → Bool) (list : List ℕ) → run stops list ≤ length list
+run-fits stops [] = omega
+run-fits stops (x ∷ rest) = go (stops x) (run-fits stops rest)
+  where
+    go : (b : Bool) → run stops rest ≤ length rest → cond b 0 (suc (run stops rest)) ≤ suc (length rest)
+    go true _ = omega
+    go false fits = omega only fits
+
+-- What ends a run that doesn't go on to the end.
+ended : (stops : ℕ → Bool) (list : List ℕ) → run stops list < length list
+    → (x : ℕ) × (get_elem? list (run stops list) ≡ some x) × (stops x ≡ true)
+ended stops [] below = absurd omega
+ended stops (x ∷ rest) below = go (stops x) refl below (ended stops rest)
+  where
+    go : (b : Bool) → stops x ≡ b → cond b 0 (suc (run stops rest)) < suc (length rest)
+        → (run stops rest < length rest → (y : ℕ) × (get_elem? rest (run stops rest) ≡ some y) × (stops y ≡ true))
+        → (y : ℕ) × (get_elem? (x ∷ rest) (cond b 0 (suc (run stops rest))) ≡ some y) × (stops y ≡ true)
+    go true is _ _ = (x, refl, is)
+    go false _ below next = next (omega only below)
+
+pub run-stops : (stops : ℕ → Bool) (bytes : List ℕ) (i stop : ℕ) → stop ≡ i + run stops (drop i bytes)
+    → i ≤ length bytes
+    → stop < length bytes
+    → (x : ℕ) × (get_elem? bytes stop ≡ some x) × (stops x ≡ true)
+run-stops stops bytes i stop is_stop fits below =
+    let it : (x : ℕ) × (get_elem? (drop i bytes) (run stops (drop i bytes)) ≡ some x) × (stops x ≡ true) =
+      ended stops (drop i bytes) (omega only (is_stop, length-drop i bytes, fits, below)) in
+    (it.0, ap (get_elem? bytes) is_stop ∙ sym (at_drop' bytes i (run stops (drop i bytes))) ∙ it.1, it.2)
+  where
+    at_drop' : (list : List ℕ) (n i : ℕ) → get_elem? (drop n list) i ≡ get_elem? list (n + i)
+    at_drop' list n i =
+        sym (at_drop (drop n list) i) ∙ ap (λ it. get_elem? it 0) (drop-drop i n list) ∙ at_drop list (n + i)
+
+mod _ (stops : ℕ → Bool) where
+  -- A run ends in the first part, or it goes on in the second.
+  run-append : (front back : List ℕ)
+      → run stops (front ++ back)
+        ≡ cond (any (map stops front)) (leading_unset (map stops front)) (length front + run stops back)
+  run-append [] back = omega
+  run-append (x ∷ front) back = go (stops x) (run-append front back)
+    where
+      go : (b : Bool)
+          → run stops (front ++ back)
+            ≡ cond (any (map stops front)) (leading_unset (map stops front)) (length front + run stops back)
+          → cond b 0 (suc (run stops (front ++ back)))
+            ≡ cond (b || any (map stops front)) (leading_unset (b ∷ map stops front))
+                (suc (length front) + run stops back)
+      go true _ = refl
+      go false later = ap suc later ∙ join (any (map stops front))
+        where
+          join : (c : Bool)
+              → suc (cond c (leading_unset (map stops front)) (length front + run stops back))
+                ≡ cond c (suc (leading_unset (map stops front))) (suc (length front) + run stops back)
+          join true = refl
+          join false = omega
+
+  mod _ (bytes : List ℕ) where
+    -- The run from `from` on has come as far as `i`.
+    abbrev pub Reached : (from i : ℕ) → Type 0
+    Reached from i =
+        (from ≤ i) × (i ≤ length bytes) × (from + run stops (drop from bytes) ≡ i + run stops (drop i bytes))
+
+    mod _ (from i : ℕ) (group rest : List ℕ) (marks : List Bool) (first : Option ℕ)
+        (is_group : group ≡ take 16 rest) (is_rest : rest ≡ drop i bytes) (is_marks : marks ≡ map stops group)
+        (is_first : first ≡ cond (any marks) (some (leading_unset marks)) none) (so_far : Reached from i) where
+      cut : run stops (drop i bytes)
+          ≡ cond (any marks) (leading_unset marks) (length group + run stops (drop 16 (drop i bytes)))
+      cut =
+          ap (run stops) (sym (take-append-drop 16 (drop i bytes)))
+          ∙ run-append (take 16 (drop i bytes)) (drop 16 (drop i bytes))
+          ∙ (λ j. cond (any (same j)) (leading_unset (same j))
+            (length (is_there j) + run stops (drop 16 (drop i bytes))))
+        where
+          is_there : take 16 (drop i bytes) ≡ group
+          is_there = sym (is_group ∙ ap (take 16) is_rest)
+          same : map stops (take 16 (drop i bytes)) ≡ marks
+          same = ap (map stops) is_there ∙ sym is_marks
+
+      pub group-ends : (place : ℕ) → first ≡ some place → i + place ≡ from + run stops (drop from bytes)
+      group-ends place found = go (any marks) refl
+        where
+          go : (b : Bool) → any marks ≡ b → i + place ≡ from + run stops (drop from bytes)
+          go true some_are =
+              let here : some (leading_unset marks) ≡ some place =
+                sym (ap (λ b. cond b (some (leading_unset marks)) none) some_are) ∙ sym is_first ∙ found in
+              let is_place : leading_unset marks ≡ place = cc only here in
+              let this : run stops (drop i bytes) ≡ place =
+                cut
+                ∙ ap (λ b. cond b (leading_unset marks) (length group + run stops (drop 16 (drop i bytes)))) some_are
+                ∙ is_place in
+              omega only (so_far.2, this)
+          go false none_are =
+              absurd
+                (cc only (sym (ap (λ b. cond b (some (leading_unset marks)) none) none_are) ∙ sym is_first ∙ found))
+
+      pub group-passes : (next : ℕ) → first ≡ none → next ≡ i + 16 → i + 16 ≤ length bytes → Reached from next
+      group-passes next missed is_next fits = go (any marks) refl
+        where
+          go : (b : Bool) → any marks ≡ b → Reached from next
+          go true some_are =
+              absurd
+                (cc only (sym (ap (λ b. cond b (some (leading_unset marks)) none) some_are) ∙ sym is_first ∙ missed))
+          go false none_are =
+              let size : length group ≡ 16 =
+                ap length (is_group ∙ ap (take 16) is_rest)
+                ∙ length-take_of_le 16 (drop i bytes) (omega only (length-drop i bytes, fits)) in
+              let later : run stops (drop i bytes) ≡ 16 + run stops (drop next bytes) =
+                cut
+                ∙ ap (λ b. cond b (leading_unset marks) (length group + run stops (drop 16 (drop i bytes)))) none_are
+                ∙ (λ j. size j + run stops ((drop-drop 16 i bytes ∙ ap (λ n. drop n bytes) (sym is_next)) j)) in
+              (omega only (so_far.0, is_next), omega only (is_next, fits), omega only (so_far.2, later, is_next))
+
+    pub byte-passes : (from i next x : ℕ) → Reached from i → get_elem? bytes i ≡ some x → false ≡ stops x
+        → next ≡ i + 1
+        → Reached from next
+    byte-passes from i next x so_far at goes_on is_next =
+        let later : run stops (drop i bytes) ≡ suc (run stops (drop next bytes)) =
+          ap (run stops) (drop_next bytes i at)
+          ∙ ap (λ b. cond b 0 (suc (run stops (drop (i + 1) bytes)))) (sym goes_on)
+          ∙ ap (λ n. suc (run stops (drop n bytes))) (sym is_next) in
+        (omega only (so_far.0, is_next),
+          omega only (at_bound bytes i at, is_next),
+          omega only (so_far.2, later, is_next))
+
+    pub byte-ends : (from i x : ℕ) → Reached from i → get_elem? bytes i ≡ some x → true ≡ stops x
+        → i ≡ from + run stops (drop from bytes)
+    byte-ends from i x so_far at ends =
+        let here : run stops (drop i bytes) ≡ 0 =
+          ap (run stops) (drop_next bytes i at)
+          ∙ ap (λ b. cond b 0 (suc (run stops (drop (i + 1) bytes)))) (sym ends) in
+        omega only (so_far.2, here)
+
+    pub all-pass : (from i : ℕ) → Reached from i → length bytes ≤ i → i ≡ from + run stops (drop from bytes)
+    all-pass from i so_far done =
+        let here : run stops (drop i bytes) ≡ 0 = ap (run stops) (drop_of_length-le bytes done) in
+        omega only (so_far.2, here)

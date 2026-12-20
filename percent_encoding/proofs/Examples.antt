@@ -1,0 +1,71 @@
+-- Copyright 2026 The percent-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Known texts, to check the spec itself. The proof checker computes them.
+
+from Prim.Native.Nat use ℕ
+from Rattle.percent_encoding.specs use contains, decode, digit, encode, value
+from native.Bits use test_bit
+from native.List use replicate
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev nothing : List ℕ
+nothing = replicate 16 0
+
+-- The set of the space alone: byte 32 is bit 2 of row 0.
+abbrev space : List ℕ
+space = [ 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ]
+
+-- ---- Encoding
+
+-- "a b" is "a%20b".
+pub spaced : encode space [ 97, 32, 98 ] ≡ [ 97, 37, 50, 48, 98 ]
+unfolding contains digit test_bit replicate
+spaced = refl
+
+-- "é" is "%C3%A9", in upper case and with every set. This one is empty.
+pub accented : encode nothing [ 195, 169 ] ≡ [ 37, 67, 51, 37, 65, 57 ]
+unfolding contains digit test_bit replicate
+accented = refl
+
+-- ---- Decoding
+
+-- "%c3%A9" is "é".
+pub either_case : decode [ 37, 99, 51, 37, 65, 57 ] ≡ [ 195, 169 ]
+unfolding value
+either_case = refl
+
+-- "%zz%41" is "%zzA".
+pub not_digits : decode [ 37, 122, 122, 37, 52, 49 ] ≡ [ 37, 122, 122, 65 ]
+unfolding value
+not_digits = refl
+
+-- "%%41" is "%A".
+pub twice : decode [ 37, 37, 52, 49 ] ≡ [ 37, 65 ]
+unfolding value
+twice = refl
+
+-- "%4" stays as it is.
+pub too_short : decode [ 37, 52 ] ≡ [ 37, 52 ]
+unfolding value
+too_short = refl
+
+-- "9%" stays as it is.
+pub at_the_end : decode [ 57, 37 ] ≡ [ 57, 37 ]
+unfolding value
+at_the_end = refl
+
+-- "%2541" is "%41", which isn't decoded again.
+pub once : decode [ 37, 50, 53, 52, 49 ] ≡ [ 37, 52, 49 ]
+unfolding value
+once = refl
+
+-- The rows of `CONTROLS`
+abbrev controls : List ℕ
+controls = [ 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 131 ]
+
+-- It lacks `%`, so decoding may not undo encoding: "%41" stays as it is, and then becomes "A".
+pub not_undone : decode (encode controls [ 37, 52, 49 ]) ≡ [ 65 ]
+unfolding contains digit test_bit value
+not_undone = refl
